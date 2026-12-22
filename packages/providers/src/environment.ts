@@ -21,7 +21,7 @@ export function loginEnvironment() {
   );
 }
 
-export function executable(name: string) {
+export function locate(name: string) {
   for (const directory of (process.env.PATH ?? "").split(delimiter)) {
     if (!directory) continue;
     const file = join(directory, name);
@@ -32,7 +32,13 @@ export function executable(name: string) {
       continue;
     }
   }
-  throw new SetupError(`Install ${name} and make it available on PATH.`);
+  return null;
+}
+
+export function executable(name: string) {
+  const file = locate(name);
+  if (!file) throw new SetupError(`Install ${name} and make it available on PATH.`);
+  return file;
 }
 
 export async function output(file: string, args: string[], options: { cwd: string; signal: AbortSignal }) {

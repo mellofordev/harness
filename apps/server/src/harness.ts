@@ -1,6 +1,6 @@
 import { tmpdir } from "node:os";
 import { agentNames, contract, type AgentName, type AgentOptions, type Thread } from "@harness/contracts";
-import { SetupError } from "@harness/providers";
+import { discover, SetupError } from "@harness/providers";
 import { implement, ORPCError } from "@orpc/server";
 import { createFolder, createProject, listFolder, usableFolder } from "./folders.ts";
 import { createChanges } from "./changes.ts";
@@ -129,6 +129,7 @@ export function createHarness(store: Store, providers: Providers, projects: stri
       return store.usage(input.threadId);
     }),
     projects: rpc.projects.handler(() => store.projects()),
+    harnesses: rpc.harnesses.handler(() => discover()),
     watchProject: rpc.watchProject.handler(async function* ({ input, signal }) {
       const project = store.project(knownProject(input.projectId))!;
       let sent = "";

@@ -3,6 +3,7 @@ import type { z } from "zod";
 export { claude } from "./claude.ts";
 export { codex } from "./codex.ts";
 export { SetupError } from "./environment.ts";
+export { discover, type Harness } from "./discovery.ts";
 
 export interface AgentTool<Shape extends z.ZodRawShape = z.ZodRawShape> {
   name: string;

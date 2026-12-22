@@ -1,7 +1,7 @@
 import type { Thread } from "@harness/contracts";
 import { ArrowUp, Square } from "lucide-react";
 import { useState } from "react";
-import { errorMessage, isRunning, useConfigure, useSend, useStop } from "@/lib/api";
+import { isRunning, useConfigure, useSend, useStop } from "@/lib/api";
 import { AgentSetup, useSavedSetup } from "@/components/agent-setup";
 import { Button } from "@/components/ui/button";
 
@@ -26,11 +26,6 @@ function ThreadSetup({ thread }: { thread: Thread }) {
   const configure = useConfigure(thread.id);
   return (
     <>
-      {configure.isError && (
-        <p role="alert" className="mr-auto pl-1.5 text-xs text-destructive">
-          {errorMessage(configure.error, "Couldn’t save that.")}
-        </p>
-      )}
       <AgentSetup
         setup={thread}
         isNew={false}
@@ -66,14 +61,6 @@ export function Composer({
         if (!empty && !send.isPending) send.mutate(draft, { onSuccess: () => setDraft("") });
       }}
     >
-      {send.isError && (
-        <p role="alert" className="mb-2 text-sm text-destructive">
-          {errorMessage(
-            send.error,
-            "Couldn’t send your message. Check that the server is running and try again.",
-          )}
-        </p>
-      )}
       <div className="rounded-2xl border bg-(--panel) transition-colors focus-within:border-input">
         <textarea
           autoFocus

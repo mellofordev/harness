@@ -12,6 +12,9 @@ const agentStatus = z.object({
 });
 export type AgentStatus = z.infer<typeof agentStatus>;
 
+const harness = z.object({ name: z.string(), command: z.string().nullable(), supported: z.boolean() });
+export type Harness = z.infer<typeof harness>;
+
 const choice = z.strictObject({
   model: z.string().min(1).max(200),
   effort: z.string().min(1).max(100).nullable(),
@@ -198,6 +201,7 @@ export const contract = {
   handoff: oc.input(z.strictObject({ threadId })).output(z.string()),
   usage: oc.input(z.strictObject({ threadId })).output(z.array(usageRow)),
   projects: oc.output(z.array(project)),
+  harnesses: oc.output(z.array(harness)),
   // Sends the project's git state, sessions and recent messages, then again whenever they change.
   // Null means nothing changed and only shows that the connection still works.
   watchProject: oc

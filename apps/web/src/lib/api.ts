@@ -2,7 +2,8 @@ import type { AgentName, Choices, Client, Entry, ProjectView, Thread } from "@ha
 import { createORPCClient, ORPCError } from "@orpc/client";
 import { RPCLink } from "@orpc/client/fetch";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { toast } from "sonner";
 
 const client: Client = createORPCClient(new RPCLink({ url: location.origin + "/rpc" }));
 
@@ -103,6 +104,10 @@ export const useThreads = () => useQuery<Thread[]>({ queryKey: ["threads"], quer
 export const useEntries = (threadId: number) =>
   useQuery<Entry[]>({ queryKey: ["entries", threadId], queryFn: skipToken });
 
+export function useHarnesses() {
+  return useQuery({ queryKey: ["harnesses"], queryFn: () => client.harnesses(), staleTime: 60_000 });
+}
+
 export function useFolder(path: string) {
   return useQuery({
     queryKey: ["folder", path],
@@ -116,11 +121,30 @@ export function useCreateFolder(onSuccess: (path: string) => void) {
   const queries = useQueryClient();
   return useMutation({
     mutationFn: (input: { parent: string; name: string }) => client.createFolder(input),
-    onSuccess: ({ path }) => {
+    onSuccess: ({ path }, { name }) => {
       void queries.invalidateQueries({ queryKey: ["folder"] });
+      toast.success(`Created ${name}`);
       onSuccess(path);
     },
+    onError: (error) => toast.error(errorMessage(error, "Couldn’t create the folder. Check that the server is running.")),
   });
+}
+
+export function useConnectionToast(offline: boolean) {
+  const wasOffline = useRef(false);
+  useEffect(() => {
+    if (offline) {
+      const timer = setTimeout(() => {
+        wasOffline.current = true;
+        toast.loading("Can’t reach the server", { id: "connection", description: "Retrying…", duration: Infinity });
+      }, 1200);
+      return () => clearTimeout(timer);
+    }
+    if (wasOffline.current) {
+      wasOffline.current = false;
+      toast.success("Reconnected", { id: "connection", description: undefined, duration: 2500 });
+    }
+  }, [offline]);
 }
 
 export const useAgentOptions = (agent: AgentName) =>
@@ -136,6 +160,7 @@ export type Setup = { lead: AgentName | null; choices: Choices };
 export function useConfigure(threadId: number) {
   return useMutation({
     mutationFn: (changes: { lead?: AgentName; choices?: Choices }) => client.configure({ threadId, ...changes }),
+    onError: (error) => toast.error(errorMessage(error, "Couldn’t save that.")),
   });
 }
 
@@ -160,11 +185,19 @@ export function useSend(threadId: number | null, folder: string | null, setup: S
       ]);
       openThread(thread.id);
     },
+    onError: (error) =>
+      toast.error(errorMessage(error, "Couldn’t send your message"), {
+        description: error instanceof ORPCError && error.status < 500 ? undefined : "Check that the server is running and try again.",
+      }),
   });
 }
 
 export function useStop(threadId: number) {
-  return useMutation({ mutationFn: () => client.stop({ threadId }) });
+  return useMutation({
+    mutationFn: () => client.stop({ threadId }),
+    onSuccess: () => toast("Stopped the agents"),
+    onError: (error) => toast.error(errorMessage(error, "Couldn’t stop the agents.")),
+  });
 }
 
 export const isRunning = (thread: Thread) =>

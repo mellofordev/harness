@@ -13,7 +13,7 @@ function ThreadRow({ thread, selected }: { thread: Thread; selected: boolean }) 
     <a
       href={`#/${thread.id}`}
       aria-current={selected ? "page" : undefined}
-      className="block rounded-lg px-3 py-2.5 outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring aria-[current]:bg-muted"
+      className="block rounded-lg px-3 py-2.5 outline-none transition-colors duration-150 hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring aria-[current]:bg-muted"
     >
       <span className="flex items-center gap-2 text-xs text-muted-foreground">
         <span className="truncate" title={thread.folder}>

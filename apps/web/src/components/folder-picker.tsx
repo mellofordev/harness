@@ -63,11 +63,6 @@ function NewFolder({ parent, onDone }: { parent: string; onDone: (path: string |
           Create
         </Button>
       </div>
-      {create.isError && (
-        <p role="alert" className="mt-2 text-sm text-destructive">
-          {errorMessage(create.error, "Couldn’t reach the server.")}
-        </p>
-      )}
     </form>
   );
 }

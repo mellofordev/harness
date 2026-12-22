@@ -1,9 +1,9 @@
 import type { Thread } from "@harness/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Menu, PanelLeft, PanelRight } from "lucide-react";
+import { LucideProvider, Menu, PanelLeft, PanelRight } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { isRunning, useEntries, useLiveUpdates, useThreadId, useThreads } from "@/lib/api";
+import { isRunning, useConnectionToast, useEntries, useLiveUpdates, useThreadId, useThreads } from "@/lib/api";
 import { Board } from "@/components/board";
 import { Conversation } from "@/components/conversation";
 import { Composer } from "@/components/composer";
@@ -13,6 +13,7 @@ import { ProjectGraph } from "@/components/project-graph";
 import { Sidebar } from "@/components/sidebar";
 import { folderName } from "@/lib/format";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import "./style.css";
 
@@ -55,14 +56,19 @@ type View = "chat" | "project";
 
 function ViewSwitch({ view, onChange }: { view: View; onChange: (view: View) => void }) {
   return (
-    <div role="tablist" aria-label="View" className="flex shrink-0 rounded-lg bg-muted p-0.5 text-[13px]">
+    <div role="tablist" aria-label="View" className="relative grid shrink-0 grid-cols-2 rounded-lg bg-muted p-0.5 text-[13px]">
+      <span
+        aria-hidden
+        className="absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-background shadow-sm transition-transform duration-200 ease-(--ease-out)"
+        style={{ transform: view === "project" ? "translateX(100%)" : "translateX(0)" }}
+      />
       {(["chat", "project"] as const).map((option) => (
         <button
           key={option}
           type="button"
           role="tab"
           aria-selected={view === option}
-          className="rounded-md px-2.5 py-1 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring aria-selected:bg-background aria-selected:text-foreground aria-selected:shadow-sm"
+          className="press relative rounded-md px-3 py-1 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring aria-selected:text-foreground"
           onClick={() => onChange(option)}
         >
           {option === "chat" ? "Chat" : "Project"}
@@ -95,15 +101,17 @@ function ThreadView({
     <Board
       entries={entries.data ?? []}
       thread={thread}
-      onClose={wide ? () => setBoardOpen(false) : undefined}
     />
   );
   return (
-    <div className="flex min-h-0 flex-1">
+    <div className="flex min-h-0 flex-1 flex-col">
+      {header}
+      <div className="flex min-h-0 flex-1">
       <div className="flex min-w-0 flex-1 flex-col">
-        {header}
         {view === "project" && thread.projectId !== null ? (
-          <ProjectGraph thread={thread} threads={threads} />
+          <div className="view-enter flex min-h-0 flex-1 flex-col">
+            <ProjectGraph thread={thread} threads={threads} />
+          </div>
         ) : (
           <>
             {entries.data ? (
@@ -122,7 +130,7 @@ function ThreadView({
       </div>
       {wide ? (
         boardOpen && (
-          <aside className="w-90 shrink-0 py-3 pr-3 xl:w-100">
+          <aside className="w-90 shrink-0 pr-3 pb-3 xl:w-100">
             <div className="h-full overflow-hidden rounded-2xl border bg-(--panel)">{board}</div>
           </aside>
         )
@@ -134,6 +142,7 @@ function ThreadView({
           </SheetContent>
         </Sheet>
       )}
+      </div>
     </div>
   );
 }
@@ -142,6 +151,7 @@ function App() {
   const threads = useThreads();
   const threadId = useThreadId();
   const { offline } = useLiveUpdates(threadId);
+  useConnectionToast(offline);
   const thread = threads.data?.find(({ id }) => id === threadId);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -153,8 +163,8 @@ function App() {
   const sidebar = <Sidebar threads={threads.data ?? []} selected={threadId} />;
   const header = (
     <>
-      <header className="grid h-13 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-3">
-        <div className="flex min-w-0 items-center gap-2">
+      <header className="flex h-13 shrink-0 items-center gap-3 px-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <Action
             label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
             className="hidden text-muted-foreground md:inline-flex"
@@ -178,24 +188,19 @@ function App() {
             {thread?.title ?? (threadId === null ? "New thread" : "")}
           </span>
         </div>
-        <div>{thread && thread.projectId !== null && <ViewSwitch view={view} onChange={setView} />}</div>
-        <div className="flex justify-end">
-          {thread && !(wide && boardOpen) && (
+        <div className="flex shrink-0 items-center gap-1.5">
+          {thread && thread.projectId !== null && <ViewSwitch view={view} onChange={setView} />}
+          {thread && (
             <Action
-              label="Show message board"
-              className="text-muted-foreground"
-              onClick={() => setBoardOpen(true)}
+              label={boardOpen ? "Hide message board" : "Show message board"}
+              className={boardOpen ? "text-foreground" : "text-muted-foreground"}
+              onClick={() => setBoardOpen(!boardOpen)}
             >
               <PanelRight />
             </Action>
           )}
         </div>
       </header>
-      {offline && (
-        <p role="alert" className="px-5 py-2 text-sm text-destructive">
-          Can’t reach the server. Retrying…
-        </p>
-      )}
     </>
   );
   return (
@@ -238,8 +243,11 @@ function App() {
 
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={queries}>
-    <TooltipProvider delay={400}>
-      <App />
-    </TooltipProvider>
+    <LucideProvider size={16} strokeWidth={1.5} absoluteStrokeWidth>
+      <TooltipProvider delay={400}>
+        <App />
+        <Toaster />
+      </TooltipProvider>
+    </LucideProvider>
   </QueryClientProvider>,
 );
