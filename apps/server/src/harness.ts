@@ -15,7 +15,7 @@ function titleFrom(text: string) {
 }
 
 const projectEntryLimit = 300;
-const projectTextLimit = 600;
+const projectTextLimit = 4000;
 const gitPoll = 3_000;
 
 const optionsLifetime = 10 * 60_000;
@@ -137,7 +137,7 @@ export function createHarness(store: Store, providers: Providers, projects: stri
         const change = changes.next(gitPoll, signal);
         const entries = store
           .latestProjectEntries(project.id, projectEntryLimit)
-          .map((entry) => ({ ...entry, text: entry.text.slice(0, projectTextLimit) }));
+          .map((entry) => ({ ...entry, text: entry.text.length > projectTextLimit ? `${entry.text.slice(0, projectTextLimit)}…` : entry.text }));
         const view = { project, git: await readGit(project.root), sessions: store.sessions(project.id, 50), entries };
         const current = JSON.stringify(view);
         quiet += gitPoll;
