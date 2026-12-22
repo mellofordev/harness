@@ -153,39 +153,43 @@ function App() {
   const sidebar = <Sidebar threads={threads.data ?? []} selected={threadId} />;
   const header = (
     <>
-      <header className="flex h-13 shrink-0 items-center gap-2 px-3">
-        <Action
-          label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
-          className="hidden text-muted-foreground md:inline-flex"
-          onClick={() => setSidebarOpen(!sidebarOpen)}
-        >
-          <PanelLeft />
-        </Action>
-        <Action
-          label="Show threads"
-          className="text-muted-foreground md:hidden"
-          onClick={() => setMenuOpen(true)}
-        >
-          <Menu />
-        </Action>
-        {thread && (
-          <span className="flex shrink-0 gap-2 text-sm text-muted-foreground" title={thread.folder}>
-            <span className="max-w-40 truncate">{folderName(thread.folder)}</span>/
-          </span>
-        )}
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">
-          {thread?.title ?? (threadId === null ? "New thread" : "")}
-        </span>
-        {thread && thread.projectId !== null && <ViewSwitch view={view} onChange={setView} />}
-        {thread && !(wide && boardOpen) && (
+      <header className="grid h-13 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-3">
+        <div className="flex min-w-0 items-center gap-2">
           <Action
-            label="Show message board"
-            className="text-muted-foreground"
-            onClick={() => setBoardOpen(true)}
+            label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+            className="hidden text-muted-foreground md:inline-flex"
+            onClick={() => setSidebarOpen(!sidebarOpen)}
           >
-            <PanelRight />
+            <PanelLeft />
           </Action>
-        )}
+          <Action
+            label="Show threads"
+            className="text-muted-foreground md:hidden"
+            onClick={() => setMenuOpen(true)}
+          >
+            <Menu />
+          </Action>
+          {thread && (
+            <span className="hidden shrink-0 gap-2 text-sm text-muted-foreground sm:flex" title={thread.folder}>
+              <span className="max-w-32 truncate">{folderName(thread.folder)}</span>/
+            </span>
+          )}
+          <span className="min-w-0 truncate text-sm font-medium" title={thread?.title}>
+            {thread?.title ?? (threadId === null ? "New thread" : "")}
+          </span>
+        </div>
+        <div>{thread && thread.projectId !== null && <ViewSwitch view={view} onChange={setView} />}</div>
+        <div className="flex justify-end">
+          {thread && !(wide && boardOpen) && (
+            <Action
+              label="Show message board"
+              className="text-muted-foreground"
+              onClick={() => setBoardOpen(true)}
+            >
+              <PanelRight />
+            </Action>
+          )}
+        </div>
       </header>
       {offline && (
         <p role="alert" className="px-5 py-2 text-sm text-destructive">
