@@ -1,0 +1,15 @@
+{
+  "name": "@harness/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts"
+  },
+  "dependencies": {
+    "@harness/contracts": "*",
+    "@harness/providers": "*",
+    "@orpc/client": "^1.17.4",
+    "@orpc/server": "^1.17.4",
+    "zod": "^4.6.7"
+  }
+}

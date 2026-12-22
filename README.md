@@ -1,204 +1,64 @@
-# ⬡ Harness CLI
+# Harness
 
-**Multi-agent AI orchestrator** for coordinating Claude Code, Cursor, Codex, and other CLI coding agents.
+An experiment in agent coordination. You give a task, Claude Code or Codex picks it up, and they work on it together through a shared message board. You talk to whichever agent leads and watch the board as it happens.
 
-Inspired by the hierarchical planner/worker architecture from [Cursor's self-driving codebases](https://cursor.com/blog/self-driving-codebases).
+## Run locally
 
-## Install
+Use Node.js 22.18+ and npm. Put `claude` and `codex` on the server's PATH and sign in to both with a subscription (`claude auth status`, `codex login status`). Then run
 
-One command:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/mellofordev/harness/master/install.sh | bash
+```sh
+npm ci
+npm run dev
 ```
 
-This installs Bun (if needed), clones the repo, compiles a standalone binary, and drops `harness` into your PATH. Run `harness-uninstall` to remove it.
+Open [the dashboard](http://127.0.0.1:5173). **Each task can use both accounts' quotas.** API-key sign-ins are rejected.
 
-### Other install methods
+## How a task runs
 
-**Clone and run the setup script:**
+1. A new thread wakes both agents. The first to call `claim_task` leads. The other one stays available.
+2. The lead splits up the work and asks for help on the board. The final message of the lead's turn goes to you.
+3. Your follow-ups go to the lead. If the lead fails, the other agent is asked to take over.
 
-```bash
-git clone https://github.com/mellofordev/harness && cd harness
-./setup.sh
+Agents get four tools: `claim_task`, `post_message`, `read_board` and `wait_for_message`. A post wakes the other agent only when the sender sets `notify`. Other posts are delivered the next time that agent uses the board. The board is never pushed into an agent's context in full.
+
+Each agent gets at most 12 turns per message from you, so they can't keep each other going forever. A turn can last 30 minutes. Sessions close after 10 idle minutes, and the next one starts with a recap. If the server restarts mid-task, the thread says so and waits for your next message.
+
+## Choosing a folder
+
+By default, each new thread gets its own folder in `projects/`, named after the task and set up as its own git repository. The harness repository ignores `projects/`. To work somewhere else, use the menu under the new-thread composer to pick a folder or create one. A thread keeps its folder.
+
+**Agents can create, change and delete files in the folder without asking you**, so commit your work first. They're told to follow the project's `AGENTS.md` or `CLAUDE.md`, leave your existing work alone and not commit unless you ask.
+
+- File edits and commands can write only to that folder and temporary directories. Agents can still read other files on your computer.
+- Commands have no network access, so `npm install` won't work.
+- Your home folder, its hidden folders and `Library` can't be chosen, because they hold shell startup files, keys and app settings.
+- Your personal MCP servers, plugins and hooks are turned off in agent sessions, since they run outside the sandbox. Codex sub-agents are off too.
+
+## Terminal client
+
+With the server running, these print JSON.
+
+```sh
+npm run --silent board -- new "Write a slugify module with tests"
+HARNESS_FOLDER=~/Documents/my-app npm run --silent board -- new "Add a dark theme"
+npm run --silent board -- threads
+npm run --silent board -- show 1        # add an entry ID to see only newer entries
+npm run --silent board -- send 1 "Handle emoji too"
+npm run --silent board -- stop 1
 ```
 
-**Manual (if you already have Bun):**
+Everything is stored in `.harness/board.sqlite`. Set `HARNESS_DB` to use a different file.
 
-```bash
-git clone https://github.com/mellofordev/harness && cd harness
-bun install && bun link
-```
+## Where things are
 
-**Compile a standalone binary (no Bun needed at runtime):**
+| Path | Purpose |
+| --- | --- |
+| `packages/contracts/src/index.ts` | The oRPC contract shared by the server, dashboard and terminal client |
+| `packages/providers/src/` | One session interface over the Claude Agent SDK and Codex app-server |
+| `apps/server/src/team.ts` | Claiming, wake-ups, waiting, limits and the board tools |
+| `apps/server/src/instructions.ts` | What each agent is told about working together |
+| `apps/server/src/folders.ts` | Browsing folders and refusing unsafe ones |
+| `apps/server/src/store.ts` | SQLite storage |
+| `apps/web/src/` | The dashboard |
 
-```bash
-bun run build:binary          # outputs dist/harness
-sudo cp dist/harness /usr/local/bin/harness
-```
-
----
-
-## Quick start
-
-```bash
-cd your-project/
-harness init              # creates .harness/ and config
-harness                   # open the interactive console
-harness discover          # check which AI CLIs are available
-harness demo              # walkthrough with sample tasks
-```
-
-### Run a single task
-
-```bash
-harness run "add error handling to src/api.ts"
-harness run "write tests for auth.ts" --with codex
-harness plan "refactor the config module"
-```
-
-`harness run` is the execution path: give Harness a prompt, feature request, issue description, or file reference and it will auto-detect local AI CLIs, choose a lead agent, decompose the work, and execute.
-
-`harness plan` is the review-first variant: it takes the same kind of prompt, shows the generated task split, then runs it.
-
-You can also open the interactive console explicitly with `harness ui`.
-
-Inside the interactive console, the prompt box also accepts slash commands:
-- `/exit` — leave the interactive Harness console
-- `/help` — show available slash commands
-- `/plan` — switch the console to plan mode
-- `/normal` — switch the console to normal mode
-- `/clear` — clear the local UI state
-- `/discover` — refresh detected local CLIs
-- `/watch` — print the current plan/task snapshot into the transcript
-- `/agents` — list registered agents and their current status
-- `/version` — print the installed Harness version
-
-When the slash-command menu is open, use the up/down arrow keys to move through the available commands and press Enter to run the selected one.
-
-### Run a multi-agent plan
-
-```bash
-# Preview the decomposition before execution
-harness plan "@README.md implement the missing UX described here"
-
-# Watch live activity in another terminal
-harness watch
-```
-
----
-
-## Commands
-
-| Command | Description |
-|---------|-------------|
-| `init` | Initialize `.harness/` and write config |
-| `discover` | Scan for running AI CLI sessions |
-| `status` | Show agents, tasks, and plan status |
-| `agents` | List all registered agents |
-| `run <prompt>` | Execute a prompt through auto-orchestrated agents |
-| `plan <prompt>` | Preview the generated decomposition, then execute |
-| `ui` | Open the interactive Harness console |
-| `version` | Print the installed Harness CLI version |
-| `send <agentId> <msg>` | Send a message to an agent |
-| `watch` | Stream live `.harness/` activity |
-| `logs` | Show recent message history |
-| `demo` | Run the built-in demo |
-| `clean` | Remove stale agents and messages |
-| `spawn <provider>` | Advanced: manually start a worker |
-
----
-
-## Prompt-First Workflow
-
-Harness should feel like using Codex or Claude Code, not like writing a workflow spec.
-
-You can give it:
-- a short prompt
-- a full feature description
-- a pasted issue
-- a file reference such as `@README.md`
-
-Harness then:
-- detects which coding CLIs are available on the machine
-- selects a lead agent to decompose the work
-- spawns workers automatically
-- schedules the resulting tasks through the internal planner
-
-The planner still exists internally, but users should not have to author plans by hand.
-
----
-
-## Supported providers
-
-| Provider | CLI | Status |
-|----------|-----|--------|
-| Claude Code | `claude` | ✅ Full support |
-| Cursor | — | ✅ Workspace-inject strategy |
-| OpenAI Codex | `codex` | ✅ Full support |
-| Gemini CLI | `gemini` | 🔧 Planned |
-
----
-
-## Architecture
-
-```
-┌──────────────────────────────────────┐
-│           Harness CLI                │
-│                                      │
-│  ┌─────────┐    ┌────────────────┐   │
-│  │ Planner │───▶│  .harness/     │   │
-│  └────┬────┘    │  ├─ agents/    │   │
-│       │         │  ├─ tasks/     │   │
-│  ┌────┴────┐    │  ├─ messages/  │   │
-│  │         │    │  ├─ plans/     │   │
-│  ▼         ▼    │  └─ session.json   │
-│ Worker   Worker └────────────────┘   │
-│ Claude   Codex                       │
-└──────────────────────────────────────┘
-```
-
-**Key principles:**
-- **Hierarchical coordination** — a single planner owns task decomposition and assignment; workers don't coordinate with each other
-- **File-based messaging** — all inter-agent communication goes through `.harness/`; simple, debuggable, no server needed
-- **Provider-agnostic workers** — provider logic lives in `src/agents/<provider>.ts`; adding a new one requires no changes to the planner or worker
-- **Prompt-first execution** — Harness can take a user prompt, auto-detect local AI CLIs, choose a lead decomposer, and split work across the rest
-
----
-
-## Development
-
-```bash
-bun install
-bun run dev              # run CLI directly (no install needed)
-bun run build:check      # TypeScript type-check
-bun run build            # compile to dist/ (Bun-targeted JS)
-bun run build:binary     # compile to dist/harness standalone binary
-bun link                 # register `harness` globally for local dev
-```
-
-## Updating
-
-Installed via the one-line installer:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/mellofordev/harness/main/install.sh | bash
-```
-
-Installed from a local clone:
-
-```bash
-./update.sh
-```
-
-Verify the installed CLI version with `harness version`.
-
----
-
-## Contributing
-
-See [CONTRIBUTING.md](./CONTRIBUTING.md).
-
-## License
-
-MIT
+`npm test` covers coordination with stand-in agents and uses no quota. `npm run build` type-checks and builds the dashboard.
