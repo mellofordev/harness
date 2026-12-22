@@ -9,6 +9,7 @@ import { Conversation } from "@/components/conversation";
 import { Composer } from "@/components/composer";
 import { FolderMenu, useChosenFolder } from "@/components/folder-picker";
 import { Action } from "@/components/controls";
+import { EventLog } from "@/components/event-log";
 import { ProjectGraph } from "@/components/project-graph";
 import { Sidebar } from "@/components/sidebar";
 import { folderName } from "@/lib/format";
@@ -52,17 +53,25 @@ function NewThread({ threads }: { threads: Thread[] }) {
   );
 }
 
-type View = "chat" | "project";
+type View = "chat" | "project" | "log";
 
-function ViewSwitch({ view, onChange }: { view: View; onChange: (view: View) => void }) {
+const viewNames: Record<View, string> = { chat: "Chat", project: "Project", log: "Log" };
+
+function ViewSwitch({ view, views, onChange }: { view: View; views: View[]; onChange: (view: View) => void }) {
+  const index = Math.max(views.indexOf(view), 0);
   return (
-    <div role="tablist" aria-label="View" className="relative grid shrink-0 grid-cols-2 rounded-lg bg-muted p-0.5 text-[13px]">
+    <div
+      role="tablist"
+      aria-label="View"
+      className="relative grid shrink-0 rounded-lg bg-muted p-0.5 text-[13px]"
+      style={{ gridTemplateColumns: `repeat(${views.length}, minmax(0, 1fr))` }}
+    >
       <span
         aria-hidden
-        className="absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-background shadow-sm transition-transform duration-200 ease-(--ease-out)"
-        style={{ transform: view === "project" ? "translateX(100%)" : "translateX(0)" }}
+        className="absolute inset-y-0.5 left-0.5 rounded-md bg-background shadow-sm transition-transform duration-200 ease-(--ease-out)"
+        style={{ width: `calc((100% - 4px) / ${views.length})`, transform: `translateX(${index * 100}%)` }}
       />
-      {(["chat", "project"] as const).map((option) => (
+      {views.map((option) => (
         <button
           key={option}
           type="button"
@@ -71,7 +80,7 @@ function ViewSwitch({ view, onChange }: { view: View; onChange: (view: View) => 
           className="press relative rounded-md px-3 py-1 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring aria-selected:text-foreground"
           onClick={() => onChange(option)}
         >
-          {option === "chat" ? "Chat" : "Project"}
+          {viewNames[option]}
         </button>
       ))}
     </div>
@@ -112,6 +121,10 @@ function ThreadView({
           <div className="view-enter flex min-h-0 flex-1 flex-col">
             <ProjectGraph thread={thread} threads={threads} />
           </div>
+        ) : view === "log" ? (
+          <div className="view-enter flex min-h-0 flex-1 flex-col">
+            <EventLog entries={entries.data ?? []} />
+          </div>
         ) : (
           <>
             {entries.data ? (
@@ -122,7 +135,13 @@ function ThreadView({
             <div className="column pb-5">
               <Composer
                 thread={thread}
-                placeholder={thread.lead ? `Message ${thread.lead}` : "Message the agents"}
+                placeholder={
+                  thread.external
+                    ? `Leave a message in ${thread.external}’s inbox`
+                    : thread.lead
+                      ? `Message ${thread.lead}`
+                      : "Message the agents"
+                }
               />
             </div>
           </>
@@ -189,7 +208,13 @@ function App() {
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {thread && thread.projectId !== null && <ViewSwitch view={view} onChange={setView} />}
+          {thread && (
+            <ViewSwitch
+              view={view}
+              views={thread.projectId !== null ? ["chat", "project", "log"] : ["chat", "log"]}
+              onChange={setView}
+            />
+          )}
           {thread && (
             <Action
               label={boardOpen ? "Hide message board" : "Show message board"}

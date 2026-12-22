@@ -227,7 +227,7 @@ export function Board({ entries, thread }: { entries: Entry[]; thread: Thread })
     <section className="flex h-full min-h-0 flex-col" aria-label="Message board">
       <header className="flex h-12 shrink-0 items-center justify-between pr-2 pl-4 text-[13px] text-muted-foreground">
         <h2>Message board</h2>
-        <Agents agents={thread.agents} lead={thread.lead} />
+        {thread.agents.length > 0 && <Agents agents={thread.agents} lead={thread.lead} />}
       </header>
       <Tasks tasks={thread.tasks} />
       {posts.some((entry) => entry.kind === "board") ? (

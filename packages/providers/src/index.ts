@@ -46,7 +46,7 @@ export interface AgentSession {
 export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number; reasoning: number };
 
 export type AgentEvent =
-  | { type: "step"; text: string }
+  | { type: "step"; text: string; failed?: boolean }
   | { type: "usage"; models: { model: string | null; tokens: Tokens }[] }
   | { type: "turn.ended"; outcome: "completed" | "interrupted"; text: string }
   | { type: "error"; message: string };

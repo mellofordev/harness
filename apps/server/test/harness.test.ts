@@ -7,21 +7,27 @@ import { DatabaseSync } from "node:sqlite";
 import { PassThrough } from "node:stream";
 import test, { type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import type { AgentName, Change, ProjectView } from "@harness/contracts";
+import { defaultSettings, type AgentName, type Change, type ProjectView } from "@harness/contracts";
 import { SetupError, type AgentChoice, type AgentEvent, type AgentProvider, type AgentTool } from "@harness/providers";
 import { createRouterClient } from "@orpc/server";
 import { readLimit } from "../src/board.ts";
 import { createHarness, heartbeat } from "../src/harness.ts";
 import { openStore } from "../src/store.ts";
-import { turnsPerMessage } from "../src/team.ts";
+import { shorten } from "../src/summaries.ts";
 
 const settle = async () => {
   for (let i = 0; i < 5; i++) await setImmediate();
 };
 
+// Each open session pushes its stream and tools, and closing one goes back to the session before it.
 function fakeAgent() {
+  const sessions: { stream: PassThrough; tools: AgentTool[] }[] = [];
   let events = new PassThrough({ objectMode: true });
   let tools: AgentTool[] = [];
+  const top = () => {
+    const last = sessions.at(-1);
+    if (last) ({ stream: events, tools } = last);
+  };
   const agent = {
     received: [] as string[],
     choices: [] as AgentChoice[],
@@ -36,7 +42,8 @@ function fakeAgent() {
     },
     say: (text: string) => agent.emit({ type: "turn.ended", outcome: "completed", text }),
     call(name: string, input: object = {}) {
-      const tool = tools.find((tool) => tool.name === name)!;
+      const tool = tools.find((tool) => tool.name === name);
+      if (!tool) throw new Error(`${name} isn't one of ${tools.map((tool) => tool.name).join(", ")}`);
       return tool.run(tool.input.parse(input));
     },
   };
@@ -52,8 +59,9 @@ function fakeAgent() {
       await agent.ready;
       if (agent.failure) throw agent.failure;
       const stream = new PassThrough({ objectMode: true });
-      events = stream;
-      tools = options.tools;
+      const session = { stream, tools: options.tools };
+      sessions.push(session);
+      top();
       return {
         events: stream,
         async choose(choice) {
@@ -68,6 +76,9 @@ function fakeAgent() {
         },
         async close() {
           stream.end();
+          const index = sessions.indexOf(session);
+          if (index !== -1) sessions.splice(index, 1);
+          top();
         },
       };
     },
@@ -318,12 +329,12 @@ test("agents can't keep waking each other forever", async (t) => {
   const { client, claude, codex, log } = setup(t);
   await client.create({ text: "Chat" });
   await settle();
-  for (let i = 0; i < turnsPerMessage * 2; i++) {
+  for (let i = 0; i < defaultSettings.turnBudget * 2; i++) {
     await claude.call("ask_agent", { agent: "Codex", question: "ping" });
     await settle();
     await codex.say("");
   }
-  assert.equal(codex.received.length, turnsPerMessage);
+  assert.equal(codex.received.length, defaultSettings.turnBudget);
   assert.equal((await log()).filter((line) => line.includes("turn limit")).length, 1);
 });
 
@@ -730,4 +741,122 @@ test("a thread without a folder gets a new one named after the task", async (t) 
   assert.equal((await client.create({ text })).folder, `${first}-2`);
   assert.match((await client.create({ text: "../../日本語" })).folder, /\/project$/);
   assert.match((await client.create({ text: "x".repeat(300) })).folder, /\/x{40}$/);
+});
+
+test("an agent that stopped can't be given work, and a solo thread keeps the work with the lead", async (t) => {
+  const { client, claude, codex, log } = setup(t);
+  t.mock.method(console, "error", () => {});
+  codex.failure = new Error("offline");
+  await client.create({ text: "Build it" });
+  await settle();
+  await claude.call("create_task", { title: "Tests", message: "Tests, please", agent: "Codex" });
+  await settle();
+  assert.match(
+    await claude.call("create_task", { title: "Docs", message: "Docs, please", agent: "Codex" }),
+    /^Not created\. Codex has stopped and can't take work/,
+  );
+  await claude.emit({ type: "step", text: "Ran npm test", failed: true });
+  assert((await log()).includes("step Claude Code: Failed: Ran npm test"));
+
+  await client.configure({ threadId: 1, settings: { mode: "solo" } });
+  assert.match(await claude.call("ask_agent", { agent: "Codex", question: "Thoughts?" }), /set to solo/);
+  assert.match(await claude.call("read_chat"), /^#1 User: Build it/);
+});
+
+test("threads in one worktree respect each other's files and message each other's leads", async (t) => {
+  const { client, claude, codex, directory } = setup(t);
+  const folder = (await client.createFolder({ parent: directory, name: "shop" })).path;
+  await client.create({ text: "Build the API", folder });
+  await settle();
+  await claude.call("create_task", { title: "API", message: "I'll take the API", agent: "Claude Code", files: ["api.ts"] });
+  await client.create({ text: "Build the UI", folder });
+  await settle();
+  assert.match(
+    await codex.call("create_task", { title: "Fetch", message: "Calls", agent: "Codex", files: ["api.ts"] }),
+    /^Not created\. Thread 1 in this worktree has open task 1 \(Claude Code\) covering api\.ts/,
+  );
+  assert.match(await codex.call("message_thread", { thread: 1, text: "Can I add a route to api.ts?" }), /^Sent to thread 1 "Build the API"/);
+  await claude.say("Started.");
+  await settle();
+  assert.match(claude.received.at(-1)!, /#\d+ Codex in thread 2: Can I add a route to api\.ts\?/);
+  assert.match(await claude.call("message_thread", { thread: 9, text: "Hello?" }), /no other thread 9/);
+  const received = (await client.entries({ threadId: 1 })).find(({ fromThread }) => fromThread === 2);
+  assert.equal(received?.author, "Codex");
+});
+
+test("the user can wake every agent, set a turn budget and run the last message again", async (t) => {
+  const { client, claude, codex, log, thread } = setup(t);
+  await client.create({ text: "Build it" });
+  await settle();
+  await claude.say("Built.");
+  await client.configure({ threadId: 1, settings: { wake: "everyone", turnBudget: 3 } });
+  assert.deepEqual((await thread()).settings, { mode: "team", wake: "everyone", turnBudget: 3 });
+  await client.send({ threadId: 1, text: "Both of you look" });
+  await settle();
+  assert.match(codex.received[0]!, /Both of you look[\s\S]*Claude Code leads/);
+  await assert.rejects(client.rerun({ threadId: 1 }), /still working/);
+  await claude.say("Looked.");
+  await codex.say("Looked too.");
+
+  await client.rerun({ threadId: 1 });
+  await settle();
+  assert.match(claude.received.at(-1)!, /Both of you look[\s\S]*asked to run the last message again/);
+  assert((await log()).includes("notice You: asked to run the last message again"));
+});
+
+test("a session in another tool joins a project's board and trades messages with its threads", async (t) => {
+  const { client, claude, directory } = setup(t);
+  const folder = (await client.createFolder({ parent: directory, name: "shop" })).path;
+  await client.create({ text: "Build the API", folder });
+  await settle();
+  await claude.call("post_message", { text: "The API uses cookies." });
+
+  const joined = await client.join({ folder, agent: "T3 Claude" });
+  assert.equal(joined.threadId, 2);
+  assert.equal((await client.join({ folder, agent: "T3 Claude" })).threadId, 2);
+  assert.deepEqual((await client.threads()).find(({ id }) => id === 2)?.external, "T3 Claude");
+  assert.match(await client.brief({ threadId: 2 }), /^Project shop at [\s\S]*thread 2\.[\s\S]*Working now:\n- Claude Code[\s\S]*Thread 1 "Build the API"[\s\S]*cookies/);
+
+  assert.match(await client.post({ threadId: 2, text: "I'm rewriting the docs." }), /Posted/);
+  assert.match(await claude.call("read_project"), /T3 Claude: I'm rewriting the docs\./);
+  assert.match(await client.ask({ threadId: 2, to: 1, text: "Which auth do you use?" }), /^Sent to thread 1/);
+  await claude.say("Posted the API notes.");
+  await settle();
+  assert.match(claude.received.at(-1)!, /T3 Claude in thread 2: Which auth do you use\?/);
+
+  await claude.call("message_thread", { thread: 2, text: "Cookies, set by /login." });
+  assert.match(await client.inbox({ threadId: 2 }), /^#\d+ Claude Code in thread 1: Cookies, set by \/login\.$/);
+  assert.equal(await client.inbox({ threadId: 2 }), "No new messages.");
+  assert.match(await client.read({ threadId: 2, after: 0 }), /^\[thread 1\] #1 User: Build the API/);
+  await assert.rejects(client.rerun({ threadId: 2 }), /session in another tool/);
+  await assert.rejects(client.inbox({ threadId: 1 }), /didn't join over MCP/);
+
+  const open = () => client.sessions({ projectId: joined.projectId }).then((all) => all.filter((session) => session.source === "mcp" && !session.endedAt));
+  assert.equal((await open()).length, 1);
+  await client.leave({ threadId: 2 });
+  assert.equal((await open()).length, 0);
+});
+
+test("a project whose threads post a lot gets a summary that new sessions read first", async (t) => {
+  const { client, claude, codex, directory } = setup(t);
+  const folder = (await client.createFolder({ parent: directory, name: "shop" })).path;
+  await client.create({ text: "Build the API", folder });
+  await client.create({ text: "Build the UI", folder });
+  await settle();
+  await longPosts(claude, 13);
+  await claude.say("API done.");
+  await settle();
+  assert.match(claude.received.at(-1)!, /Write a summary that stands in for their messages up to #\d+/);
+  await claude.say("The API uses cookies and the UI calls /login.");
+  await settle();
+  assert.match(await codex.call("read_project"), /^Summary of the whole project, covering messages up to #\d+:\nThe API uses cookies/);
+  const usage = await client.projectUsage({ projectId: (await client.threads())[0]!.projectId! });
+  assert(Array.isArray(usage));
+});
+
+test("long summaries are cut at a sentence and say so", () => {
+  const text = "One sentence. ".repeat(500);
+  const short = shorten(text, 100);
+  assert.match(short, /^(One sentence\. )*One sentence\.\n\n\[Shortened from 7000 characters\.\]$/);
+  assert.equal(shorten("Short."), "Short.");
 });
