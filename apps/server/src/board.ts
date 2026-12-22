@@ -7,17 +7,25 @@ export const readLimit = 16_000;
 export const checkpointThreshold = 32_000;
 const recentPosts = 10;
 const recentChat = 10;
+const recapChatLimit = 2_000;
 
 export type Draft = {
   state: ThreadState;
   add(entry: NewEntry, wake?: AgentName[]): Entry;
 };
 
-export function format({ id, kind, author, text, to, task }: Entry) {
+export function format({ id, kind, author, text, to, task, fromThread }: Entry) {
   const name = author === "You" ? "User" : author;
   if (kind === "notice") return `#${id} ${name} ${text}`;
   const about = task ? `, ${task.done ? "finished " : ""}task ${task.id}` : "";
-  return `#${id} ${name}${to ? ` to ${to}` : ""}${about}: ${text}`;
+  const origin = fromThread ? ` in thread ${fromThread}` : "";
+  return `#${id} ${name}${origin}${to ? ` to ${to}` : ""}${about}: ${text}`;
+}
+
+function shortened(entry: Entry, limit: number) {
+  if (entry.text.length <= limit) return entry;
+  const rest = entry.text.length - limit;
+  return { ...entry, text: `${entry.text.slice(0, limit)}… [${rest} more characters. Call read_chat with after ${entry.id - 1}.]` };
 }
 
 function newest(entries: Entry[], keep = (_: Entry) => false) {
@@ -97,6 +105,20 @@ export class Board {
     return { text: lines.join("\n\n"), fromUser: unread.some(fromUser) };
   }
 
+  // The conversation with the user, oldest first, in pages.
+  readChat(after = 0) {
+    const chat = this.entries(after).filter((entry) => entry.kind === "chat");
+    let size = 0;
+    const end = chat.findIndex((entry, index) => (size += entry.text.length) > readLimit && index > 0);
+    const page = end === -1 ? chat : chat.slice(0, end);
+    return [
+      ...page.map(format),
+      end !== -1 && `More messages follow. Call read_chat with after ${page.at(-1)!.id}.`,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  }
+
   private posts(after: number) {
     return this.entries(after).filter((entry) => entry.kind === "board");
   }
@@ -129,11 +151,13 @@ export class Board {
     const chat = this.log
       .filter((entry) => entry.kind === "chat" && !unread.has(entry.id))
       .slice(-recentChat)
-      .map((entry) => format({ ...entry, text: entry.text.slice(0, 2000) }));
+      .map((entry) => format(shortened(entry, recapChatLimit)));
     if (!chat.length) return "";
+    const earlier = this.log.filter((entry) => entry.kind === "chat" && !unread.has(entry.id)).length - chat.length;
     const posts = this.posts(this.state.checkpoint?.through ?? 0).filter((entry) => !unread.has(entry.id)).length;
     return [
       "You are rejoining this thread in a new session. The conversation with the user so far:",
+      earlier > 0 && `${earlier} earlier messages aren't shown. Call read_chat to page through them.`,
       ...chat,
       this.checkpointText(),
       posts && `The board has ${posts} ${this.state.checkpoint ? "later" : "earlier"} posts. Use read_board if you need them.`,
@@ -165,10 +189,15 @@ export class Board {
   }
 
   checkpointPrompt(through: number) {
+    const after = this.state.checkpoint?.through ?? 0;
+    const covered = this.entries(after).filter((entry) => entry.id <= through);
+    const { shown, hidden } = newest(covered.filter((entry) => entry.kind === "board" || entry.kind === "chat"));
     return [
       `The board is long. Write a checkpoint that stands in for messages up to #${through} for anyone who joins later.`,
-      `Keep decisions and the reasons for them, findings, files changed and open questions. Cite message numbers, like #12, so readers can look up the original. Leave out task status, which is tracked separately. Use plain text without Markdown, under 4000 characters. Call read_board if you need to look something up.`,
+      `Keep what the user asked for and decided, the team's decisions and the reasons for them, findings, files changed and open questions. Cite message numbers, like #12, so readers can look up the original. Leave out task status, which is tracked separately. Use plain text without Markdown, under 4000 characters. Call read_board or read_chat to look up anything not shown here.`,
       this.checkpointText() && `Build on the previous one.\n\n${this.checkpointText()}`,
+      hidden > 0 && `${hidden} earlier messages aren't shown.`,
+      shown.length > 0 && `Messages to cover:\n\n${shown.map(format).join("\n\n")}`,
       "Reply with only the checkpoint.",
     ]
       .filter(Boolean)

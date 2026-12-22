@@ -216,7 +216,7 @@ export async function openAcp(adapter: Adapter, options: OpenOptions): Promise<A
   function finish(call: ToolCall) {
     if (!calls.delete(call.toolCallId)) return;
     if (!JSON.stringify([call.title, call.name, call.rawInput]).includes(toolServer)) {
-      emit({ type: "step", text: describe(call, cwd) });
+      emit({ type: "step", text: describe(call, cwd), ...(call.status === "failed" ? { failed: true } : {}) });
     }
   }
   function update(change: SessionUpdate) {
