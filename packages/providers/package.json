@@ -1,0 +1,13 @@
+{
+  "name": "@harness/providers",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.119.0",
+    "@agentclientprotocol/codex-acp": "2.16.1",
+    "@agentclientprotocol/sdk": "2.15.0",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "zod": "^4.6.7"
+  }
+}
