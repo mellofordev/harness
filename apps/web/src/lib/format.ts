@@ -20,6 +20,3 @@ export const stateLabels: Record<AgentStatus["state"], string> = {
   waiting: "Waiting for a reply",
   error: "Stopped",
 };
-
-export const authorColor = (author: string) =>
-  author === "Claude Code" ? "text-(--claude)" : author === "Codex" ? "text-(--codex)" : "text-foreground";

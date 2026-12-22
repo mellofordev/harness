@@ -1,4 +1,4 @@
-import { oc, type ContractRouterClient } from "@orpc/contract";
+import { eventIterator, oc, type ContractRouterClient } from "@orpc/contract";
 import { z } from "zod";
 
 export const agentNames = ["Claude Code", "Codex"] as const;
@@ -12,29 +12,146 @@ const agentStatus = z.object({
 });
 export type AgentStatus = z.infer<typeof agentStatus>;
 
+const choice = z.strictObject({
+  model: z.string().min(1).max(200),
+  effort: z.string().min(1).max(100).nullable(),
+});
+export type Choice = z.infer<typeof choice>;
+const choices = z.partialRecord(agentName, choice);
+export type Choices = z.infer<typeof choices>;
+
+const option = z.object({ value: z.string(), name: z.string() });
+// The model and effort are the ones an agent uses when nothing was chosen.
+const agentOptions = z.object({
+  model: z.string().nullable(),
+  models: z.array(option),
+  effort: z.string().nullable(),
+  efforts: z.array(option),
+});
+export type AgentOptions = z.infer<typeof agentOptions>;
+
+const task = z.object({
+  id: z.int().positive(),
+  title: z.string(),
+  owner: agentName,
+  from: agentName,
+  files: z.array(z.string()),
+  done: z.boolean(),
+});
+export type Task = z.infer<typeof task>;
+
+// A git repository, shared by all of its worktrees. A folder outside git is a project of its own.
+const project = z.object({ id: z.int().positive(), root: z.string(), name: z.string() });
+export type Project = z.infer<typeof project>;
+
+// One agent session working in a lane (a worktree) of a project.
+const session = z.object({
+  id: z.int().positive(),
+  projectId: z.int().positive(),
+  lane: z.string(),
+  agent: z.string(),
+  source: z.enum(["harness", "mcp"]),
+  threadId: z.int().positive().nullable(),
+  startedAt: z.iso.datetime(),
+  endedAt: z.iso.datetime().nullable(),
+});
+export type Session = z.infer<typeof session>;
+
+// A worktree, or the base branch when no worktree has it checked out (path is null then).
+const gitLane = z.object({
+  path: z.string().nullable(),
+  branch: z.string().nullable(),
+  head: z.string(),
+  base: z.boolean(),
+  // The commit on another lane where this lane's own commits begin.
+  fork: z.string().nullable(),
+  // Uncommitted files.
+  changed: z.array(z.string()),
+  // Files changed since the base branch, committed or not.
+  touched: z.array(z.string()),
+  ahead: z.int().nonnegative(),
+  behind: z.int().nonnegative(),
+});
+export type GitLane = z.infer<typeof gitLane>;
+
+const gitCommit = z.object({
+  sha: z.string(),
+  parents: z.array(z.string()),
+  subject: z.string(),
+  author: z.string(),
+  date: z.iso.datetime({ offset: true }),
+  lane: z.int().nonnegative(),
+});
+export type GitCommit = z.infer<typeof gitCommit>;
+
+const git = z.object({
+  base: z.string().nullable(),
+  lanes: z.array(gitLane),
+  commits: z.array(gitCommit),
+  // Files that more than one lane has changed.
+  overlaps: z.array(z.object({ file: z.string(), lanes: z.array(z.int().nonnegative()) })),
+});
+export type Git = z.infer<typeof git>;
+
 const thread = z.object({
   id: z.int().positive(),
   title: z.string(),
   lead: agentName.nullable(),
   folder: z.string(),
+  projectId: z.int().positive().nullable(),
+  lane: z.string().nullable(),
   updatedAt: z.iso.datetime(),
   agents: z.array(agentStatus),
+  tasks: z.array(task),
+  choices,
 });
 export type Thread = z.infer<typeof thread>;
 
-// chat:   the user's messages and the lead agent's answers
-// board:  what agents say to each other
-// step:   work an agent did, such as a command or an edit
-// notice: lifecycle changes, read as "<author> <text>"
+// chat:       the user's messages and the lead agent's answers
+// board:      what agents say to each other, in plain text
+// step:       work an agent did, such as a command or an edit
+// notice:     lifecycle changes, read as "<author> <text>"
+// checkpoint: a summary that stands in for older board posts
 const entry = z.object({
   id: z.int().positive(),
   threadId: z.int().positive(),
-  kind: z.enum(["chat", "board", "step", "notice"]),
+  kind: z.enum(["chat", "board", "step", "notice", "checkpoint"]),
   author: z.string(),
   text: z.string(),
+  to: agentName.nullable(),
+  task: z.object({ id: z.int().positive(), done: z.boolean() }).nullable(),
+  sessionId: z.int().positive().nullable(),
   createdAt: z.iso.datetime(),
 });
 export type Entry = z.infer<typeof entry>;
+
+// Input leaves out cache reads and writes. Reasoning is part of output.
+const usageRow = z.object({
+  agent: agentName,
+  model: z.string().nullable(),
+  purpose: z.enum(["turn", "checkpoint"]),
+  requests: z.int().nonnegative(),
+  input: z.int().nonnegative(),
+  output: z.int().nonnegative(),
+  cacheRead: z.int().nonnegative(),
+  cacheWrite: z.int().nonnegative(),
+  reasoning: z.int().nonnegative(),
+});
+export type UsageRow = z.infer<typeof usageRow>;
+
+const projectView = z.object({
+  project,
+  git: git.nullable(),
+  sessions: z.array(session),
+  entries: z.array(entry),
+});
+export type ProjectView = z.infer<typeof projectView>;
+
+const change = z.object({
+  threads: z.array(thread).nullable(),
+  entries: z.array(entry),
+});
+export type Change = z.infer<typeof change>;
 
 const folderListing = z.object({
   path: z.string(),
@@ -56,11 +173,40 @@ const threadId = z.int().positive();
 
 export const contract = {
   threads: oc.output(z.array(thread)),
-  create: oc.input(z.strictObject({ text, folder: path.nullable().default(null) })).output(thread),
+  create: oc
+    .input(
+      z.strictObject({
+        text,
+        folder: path.nullable().default(null),
+        lead: agentName.nullable().default(null),
+        choices: choices.default({}),
+      }),
+    )
+    .output(thread),
+  configure: oc.input(z.strictObject({ threadId, lead: agentName.optional(), choices: choices.optional() })),
+  options: oc.input(z.strictObject({ agent: agentName })).output(agentOptions),
   send: oc.input(z.strictObject({ threadId, text })).output(entry),
   stop: oc.input(z.strictObject({ threadId })),
   entries: oc
     .input(z.strictObject({ threadId, after: z.int().nonnegative().default(0) }))
+    .output(z.array(entry)),
+  // Sends the current state first, then only what changes. Threads are null when they are the same.
+  // An empty change every few seconds shows that the connection still works.
+  watch: oc
+    .input(z.strictObject({ threadId: threadId.nullable(), after: z.int().nonnegative().default(0) }))
+    .output(eventIterator(change)),
+  handoff: oc.input(z.strictObject({ threadId })).output(z.string()),
+  usage: oc.input(z.strictObject({ threadId })).output(z.array(usageRow)),
+  projects: oc.output(z.array(project)),
+  // Sends the project's git state, sessions and recent messages, then again whenever they change.
+  // Null means nothing changed and only shows that the connection still works.
+  watchProject: oc
+    .input(z.strictObject({ projectId: z.int().positive() }))
+    .output(eventIterator(projectView.nullable())),
+  sessions: oc.input(z.strictObject({ projectId: z.int().positive() })).output(z.array(session)),
+  // Everything said in the project's threads except steps, oldest first.
+  projectEntries: oc
+    .input(z.strictObject({ projectId: z.int().positive(), after: z.int().nonnegative().default(0) }))
     .output(z.array(entry)),
   listFolder: oc.input(z.strictObject({ path })).output(folderListing),
   createFolder: oc.input(z.strictObject({ parent: path, name: folderName })).output(folderListing),

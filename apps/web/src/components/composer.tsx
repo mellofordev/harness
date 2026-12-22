@@ -1,6 +1,8 @@
+import type { Thread } from "@harness/contracts";
 import { ArrowUp, Square } from "lucide-react";
 import { useState } from "react";
-import { errorMessage, useSend, useStop } from "@/lib/api";
+import { errorMessage, isRunning, useConfigure, useSend, useStop } from "@/lib/api";
+import { AgentSetup, useSavedSetup } from "@/components/agent-setup";
 import { Button } from "@/components/ui/button";
 
 function StopButton({ threadId }: { threadId: number }) {
@@ -20,19 +22,40 @@ function StopButton({ threadId }: { threadId: number }) {
   );
 }
 
+function ThreadSetup({ thread }: { thread: Thread }) {
+  const configure = useConfigure(thread.id);
+  return (
+    <>
+      {configure.isError && (
+        <p role="alert" className="mr-auto pl-1.5 text-xs text-destructive">
+          {errorMessage(configure.error, "Couldn’t save that.")}
+        </p>
+      )}
+      <AgentSetup
+        setup={thread}
+        isNew={false}
+        running={isRunning(thread)}
+        onLead={(lead) => lead && configure.mutate({ lead })}
+        onChoices={(choices) => configure.mutate({ choices })}
+      />
+    </>
+  );
+}
+
 export function Composer({
-  threadId,
-  folder,
-  running = false,
+  thread,
+  folder = null,
   placeholder,
 }: {
-  threadId: number | null;
+  thread?: Thread;
   folder?: string | null;
-  running?: boolean;
   placeholder: string;
 }) {
+  const threadId = thread?.id ?? null;
+  const running = thread !== undefined && isRunning(thread);
+  const [setup, saveSetup] = useSavedSetup();
   const [draft, setDraft] = useState("");
-  const send = useSend(threadId, folder);
+  const send = useSend(threadId, folder, setup);
   const empty = !draft.trim();
 
   return (
@@ -51,7 +74,7 @@ export function Composer({
           )}
         </p>
       )}
-      <div className="rounded-2xl border bg-(--composer) transition-colors focus-within:border-input">
+      <div className="rounded-2xl border bg-(--panel) transition-colors focus-within:border-input">
         <textarea
           autoFocus
           aria-label="Message"
@@ -68,12 +91,23 @@ export function Composer({
           }}
         />
         <div className="flex items-center justify-end gap-2 px-2.5 pb-2.5">
+          {thread ? (
+            <ThreadSetup thread={thread} />
+          ) : (
+            <AgentSetup
+              setup={setup}
+              isNew
+              running={false}
+              onLead={(lead) => saveSetup({ ...setup, lead })}
+              onChoices={(choices) => saveSetup({ ...setup, choices })}
+            />
+          )}
           {running && threadId !== null && <StopButton threadId={threadId} />}
           {(!running || !empty) && (
             <Button
               type="submit"
               size="icon"
-              className="rounded-full"
+              className="rounded-full bg-(--send) text-white hover:bg-(--send) hover:brightness-110 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
               aria-label="Send"
               disabled={empty || send.isPending}
             >

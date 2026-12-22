@@ -2,6 +2,7 @@ import type { z } from "zod";
 
 export { claude } from "./claude.ts";
 export { codex } from "./codex.ts";
+export { SetupError } from "./environment.ts";
 
 export interface AgentTool<Shape extends z.ZodRawShape = z.ZodRawShape> {
   name: string;
@@ -14,12 +15,20 @@ export function defineTool<Shape extends z.ZodRawShape>(tool: AgentTool<Shape>) 
   return tool as unknown as AgentTool;
 }
 
+export type AgentChoice = { model: string; effort: string | null };
+export type AgentOptions = {
+  model: string | null;
+  models: { value: string; name: string }[];
+  effort: string | null;
+  efforts: { value: string; name: string }[];
+};
+
 export interface AgentProvider {
+  options(options: { cwd: string; signal: AbortSignal }): Promise<AgentOptions>;
   open(options: {
     cwd: string;
     instructions: string;
     tools: AgentTool[];
-    model?: string;
     signal: AbortSignal;
   }): Promise<AgentSession>;
 }
@@ -27,12 +36,16 @@ export interface AgentProvider {
 // Each session accepts one turn at a time.
 export interface AgentSession {
   readonly events: AsyncIterable<AgentEvent>;
+  choose(choice: AgentChoice): Promise<void>;
   send(text: string): Promise<void>;
   interrupt(): Promise<void>;
   close(): Promise<void>;
 }
 
+export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number; reasoning: number };
+
 export type AgentEvent =
   | { type: "step"; text: string }
+  | { type: "usage"; models: { model: string | null; tokens: Tokens }[] }
   | { type: "turn.ended"; outcome: "completed" | "interrupted"; text: string }
   | { type: "error"; message: string };

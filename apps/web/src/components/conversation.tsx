@@ -9,7 +9,8 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
-import { authorColor, time } from "@/lib/format";
+import { time } from "@/lib/format";
+import { AgentLogo } from "./agent-logo";
 import { Markdown } from "./markdown";
 
 const previewSize = 4;
@@ -31,8 +32,10 @@ function Work({ steps, active }: { steps: Entry[]; active: boolean }) {
       {shown.length > 0 && (
         <ol className="mt-1.5 grid gap-1">
           {shown.map((step) => (
-            <li key={step.id} className="flex gap-3">
-              <span className={`w-20 shrink-0 ${authorColor(step.author)}`}>{step.author}</span>
+            <li key={step.id} className="flex gap-2.5" title={step.author}>
+              <span className="mt-[3px]">
+                <AgentLogo name={step.author} className="size-3.5" />
+              </span>
               <span
                 className={`min-w-0 ${open ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "truncate"}`}
               >
@@ -63,8 +66,9 @@ function Item({ entry }: { entry: Entry }) {
   }
   return (
     <article className="py-2">
-      <header className="mb-1 flex items-baseline gap-2 text-[13px]">
-        <span className={`font-medium ${authorColor(entry.author)}`}>{entry.author}</span>
+      <header className="mb-2 flex items-center gap-2 text-[13px]">
+        <AgentLogo name={entry.author} />
+        <span className="font-medium">{entry.author}</span>
         <time className="text-xs text-muted-foreground" dateTime={entry.createdAt}>
           {time(entry.createdAt)}
         </time>
@@ -77,7 +81,7 @@ function Item({ entry }: { entry: Entry }) {
 function group(entries: Entry[]) {
   const groups: (Entry | Entry[])[] = [];
   for (const entry of entries) {
-    if (entry.kind === "board") continue;
+    if (entry.kind === "board" || entry.kind === "checkpoint") continue;
     const last = groups.at(-1);
     if (entry.kind !== "step") groups.push(entry);
     else if (Array.isArray(last)) last.push(entry);
@@ -91,8 +95,8 @@ export function Conversation({ entries, running }: { entries: Entry[]; running: 
   return (
     <MessageScrollerProvider autoScroll defaultScrollPosition="end">
       <MessageScroller className="flex-1">
-        <MessageScrollerViewport aria-label="Conversation">
-          <MessageScrollerContent className="column gap-2 py-6">
+        <MessageScrollerViewport aria-label="Conversation" className="outline-none">
+          <MessageScrollerContent className="column gap-3 py-8">
             {groups.map((item, index) => {
               const id = String(Array.isArray(item) ? item[0]!.id : item.id);
               return (

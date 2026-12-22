@@ -18,13 +18,20 @@ async function run() {
       return client.entries({ threadId, after: Number(args[1] ?? 0) });
     case "stop":
       return client.stop({ threadId });
+    case "handoff":
+      return client.handoff({ threadId });
+    case "usage":
+      return client.usage({ threadId });
     default:
-      throw new Error("Use new <task>, threads, show <id> [after], send <id> <message> or stop <id>.");
+      throw new Error(
+        "Use new <task>, threads, show <id> [after], send <id> <message>, stop <id>, handoff <id> or usage <id>.",
+      );
   }
 }
 
 try {
-  console.log(JSON.stringify((await run()) ?? null, null, 2));
+  const result = await run();
+  console.log(typeof result === "string" ? result : JSON.stringify(result ?? null, null, 2));
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;

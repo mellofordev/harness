@@ -76,10 +76,16 @@
   --input: #c8c8c8;
   --ring: #8a8a8a;
   --destructive: #b42f45;
-  --composer: #fff;
+  --panel: #fff;
+  --send: #2f62e8;
   --claude: #b0532f;
-  --codex: #2f62c0;
   --running: #d97706;
+  --lane-0: #2f62e8;
+  --lane-1: #0f8a68;
+  --lane-2: #c2410c;
+  --lane-3: #7c4ddb;
+  --lane-4: #c0267a;
+  --lane-5: #0e7c96;
   --radius: .55rem;
   --accent: var(--muted);
   --accent-foreground: var(--foreground);
@@ -101,19 +107,27 @@
   --input: #3a3a3a;
   --ring: #6b6b6b;
   --destructive: #ff8f9b;
-  --composer: #0e0e0e;
+  --panel: #0c0c0c;
+  --send: #3b6cf0;
   --claude: #e29072;
-  --codex: #8db4ff;
   --running: #f5a524;
+  --lane-0: #6b93ff;
+  --lane-1: #34c99a;
+  --lane-2: #fb8a4c;
+  --lane-3: #a98bff;
+  --lane-4: #f06aae;
+  --lane-5: #3cc1de;
 }
 
 body { letter-spacing: -.008em; -webkit-font-smoothing: antialiased; }
 .column { width: min(100% - 2.5rem, 46rem); margin-inline: auto; }
 input[type="search"]::-webkit-search-cancel-button { display: none; }
 
-.markdown { line-height: 1.6; overflow-wrap: anywhere; }
+.markdown { font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
 .markdown > * + * { margin-top: .75em; }
-.markdown :is(h1, h2, h3, h4) { font-weight: 600; margin-top: 1.25em; }
+.markdown :is(h1, h2, h3, h4) { font-weight: 600; line-height: 1.35; margin-top: 1.5em; }
+.markdown h1 { font-size: 1.3em; }
+.markdown h2 { font-size: 1.15em; }
 .markdown > :first-child { margin-top: 0; }
 .markdown ul { list-style: disc; padding-left: 1.25em; }
 .markdown ol { list-style: decimal; padding-left: 1.5em; }
@@ -124,7 +138,10 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
 .markdown pre code { background: none; padding: 0; overflow-wrap: normal; }
 .markdown blockquote { border-left: 2px solid var(--border); padding-left: 1em; color: var(--muted-foreground); }
 .markdown table { display: block; overflow-x: auto; border-collapse: collapse; }
-.markdown :is(th, td) { border: 1px solid var(--border); padding: .35em .7em; text-align: left; }
+.markdown tr { border-bottom: 1px solid var(--border); }
+.markdown tbody tr:last-child { border-bottom: 0; }
+.markdown :is(th, td) { min-width: 7rem; padding: .6em 1.25em .6em 0; text-align: left; vertical-align: top; overflow-wrap: break-word; }
+.markdown th { color: var(--muted-foreground); font-size: .875em; font-weight: 500; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }

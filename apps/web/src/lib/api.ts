@@ -1,34 +1,107 @@
-import type { Client, Entry, Thread } from "@harness/contracts";
+import type { AgentName, Choices, Client, Entry, ProjectView, Thread } from "@harness/contracts";
 import { createORPCClient, ORPCError } from "@orpc/client";
 import { RPCLink } from "@orpc/client/fetch";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useSyncExternalStore } from "react";
+import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 const client: Client = createORPCClient(new RPCLink({ url: location.origin + "/rpc" }));
 
-export function useThreads() {
-  return useQuery({
-    queryKey: ["threads"],
-    queryFn: () => client.threads(),
-    refetchInterval: 1000,
-    retry: false,
-  });
+const retryDelay = 1000;
+// The server sends something at least every 10 seconds.
+const silenceLimit = 25_000;
+
+// Keeps the thread list and the open thread current from one server stream.
+export function useLiveUpdates(threadId: number | null) {
+  const queries = useQueryClient();
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const entriesKey = ["entries", threadId];
+    async function follow() {
+      const attempt = new AbortController();
+      const giveUp = () => attempt.abort();
+      signal.addEventListener("abort", giveUp, { once: true });
+      let silence = setTimeout(giveUp, silenceLimit);
+      try {
+        await receive(attempt.signal, () => {
+          clearTimeout(silence);
+          silence = setTimeout(giveUp, silenceLimit);
+        });
+      } finally {
+        clearTimeout(silence);
+        signal.removeEventListener("abort", giveUp);
+      }
+    }
+    async function receive(attempt: AbortSignal, onEvent: () => void) {
+      const after = queries.getQueryData<Entry[]>(entriesKey)?.at(-1)?.id ?? 0;
+      for await (const { threads, entries } of await client.watch({ threadId, after }, { signal: attempt })) {
+        if (signal.aborted) return;
+        onEvent();
+        setOffline(false);
+        if (threads) queries.setQueryData<Thread[]>(["threads"], threads);
+        queries.setQueryData<Entry[]>(entriesKey, (known = []) =>
+          entries.length ? [...known, ...entries] : known,
+        );
+      }
+    }
+    async function run() {
+      while (!signal.aborted) {
+        await follow().catch(() => {});
+        if (signal.aborted) return;
+        setOffline(true);
+        await new Promise((resolve) => setTimeout(resolve, retryDelay));
+      }
+    }
+    void run();
+    return () => controller.abort();
+  }, [queries, threadId]);
+  return { offline };
 }
 
-export function useEntries(threadId: number) {
-  const queries = useQueryClient();
-  const queryKey = ["entries", threadId];
-  return useQuery({
-    queryKey,
-    queryFn: async () => {
-      const known = queries.getQueryData<Entry[]>(queryKey) ?? [];
-      const added = await client.entries({ threadId, after: known.at(-1)?.id ?? 0 });
-      return added.length ? [...known, ...added] : known;
-    },
-    refetchInterval: 1000,
-    retry: false,
-  });
+// Keeps a project's git state, sessions and messages current while it is shown.
+export function useProjectView(projectId: number) {
+  const [view, setView] = useState<ProjectView | null>(null);
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function follow() {
+      const attempt = new AbortController();
+      const giveUp = () => attempt.abort();
+      signal.addEventListener("abort", giveUp, { once: true });
+      let silence = setTimeout(giveUp, silenceLimit);
+      try {
+        for await (const next of await client.watchProject({ projectId }, { signal: attempt.signal })) {
+          if (signal.aborted) return;
+          clearTimeout(silence);
+          silence = setTimeout(giveUp, silenceLimit);
+          setOffline(false);
+          if (next) setView(next);
+        }
+      } finally {
+        clearTimeout(silence);
+        signal.removeEventListener("abort", giveUp);
+      }
+    }
+    async function run() {
+      while (!signal.aborted) {
+        await follow().catch(() => {});
+        if (signal.aborted) return;
+        setOffline(true);
+        await new Promise((resolve) => setTimeout(resolve, retryDelay));
+      }
+    }
+    void run();
+    return () => controller.abort();
+  }, [projectId]);
+  return { view, offline };
 }
+
+export const useThreads = () => useQuery<Thread[]>({ queryKey: ["threads"], queryFn: skipToken });
+
+export const useEntries = (threadId: number) =>
+  useQuery<Entry[]>({ queryKey: ["entries", threadId], queryFn: skipToken });
 
 export function useFolder(path: string) {
   return useQuery({
@@ -50,13 +123,29 @@ export function useCreateFolder(onSuccess: (path: string) => void) {
   });
 }
 
+export const useAgentOptions = (agent: AgentName) =>
+  useQuery({
+    queryKey: ["options", agent],
+    queryFn: () => client.options({ agent }),
+    staleTime: 10 * 60_000,
+    retry: false,
+  });
+
+export type Setup = { lead: AgentName | null; choices: Choices };
+
+export function useConfigure(threadId: number) {
+  return useMutation({
+    mutationFn: (changes: { lead?: AgentName; choices?: Choices }) => client.configure({ threadId, ...changes }),
+  });
+}
+
 export function errorMessage(error: Error, fallback: string) {
   if (!(error instanceof ORPCError) || error.status >= 500) return fallback;
   const issue = (error.data as { issues?: { message: string }[] } | undefined)?.issues?.[0];
   return issue?.message ?? error.message;
 }
 
-export function useSend(threadId: number | null, folder: string | null = null) {
+export function useSend(threadId: number | null, folder: string | null, setup: Setup) {
   const queries = useQueryClient();
   return useMutation({
     mutationFn: async (text: string) => {
@@ -64,20 +153,18 @@ export function useSend(threadId: number | null, folder: string | null = null) {
         await client.send({ threadId, text });
         return;
       }
-      const thread = await client.create({ text, folder });
-      queries.setQueryData<Thread[]>(["threads"], (threads = []) => [thread, ...threads]);
+      const thread = await client.create({ text, folder, ...setup });
+      queries.setQueryData<Thread[]>(["threads"], (threads = []) => [
+        thread,
+        ...threads.filter(({ id }) => id !== thread.id),
+      ]);
       openThread(thread.id);
     },
-    onSuccess: () => queries.invalidateQueries(),
   });
 }
 
 export function useStop(threadId: number) {
-  const queries = useQueryClient();
-  return useMutation({
-    mutationFn: () => client.stop({ threadId }),
-    onSuccess: () => queries.invalidateQueries(),
-  });
+  return useMutation({ mutationFn: () => client.stop({ threadId }) });
 }
 
 export const isRunning = (thread: Thread) =>

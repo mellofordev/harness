@@ -3,6 +3,7 @@ import { Moon, Search, SquarePen, Sun } from "lucide-react";
 import { useState } from "react";
 import { isRunning, openThread } from "@/lib/api";
 import { ago, folderName } from "@/lib/format";
+import { AgentLogo } from "./agent-logo";
 import { Action } from "./controls";
 
 function ThreadRow({ thread, selected }: { thread: Thread; selected: boolean }) {
@@ -12,19 +13,19 @@ function ThreadRow({ thread, selected }: { thread: Thread; selected: boolean }) 
     <a
       href={`#/${thread.id}`}
       aria-current={selected ? "page" : undefined}
-      className="block rounded-lg px-3 py-2 outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring aria-[current]:bg-muted"
+      className="block rounded-lg px-3 py-2.5 outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring aria-[current]:bg-muted"
     >
-      <span className="block truncate text-[13.5px]">{thread.title}</span>
-      <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-        {running && <i className="size-1.5 animate-pulse rounded-full bg-(--running)" />}
+      <span className="flex items-center gap-2 text-xs text-muted-foreground">
         <span className="truncate" title={thread.folder}>
           {folderName(thread.folder)}
         </span>
-        <span>·</span>
-        <span className={`shrink-0 ${failed ? "text-destructive" : ""}`}>
-          {thread.lead ?? (running ? "Waiting for pickup" : failed ? "Stopped" : "Not picked up")}
-        </span>
-        <span className="ml-auto tabular-nums">{ago(thread.updatedAt)}</span>
+        <span className="ml-auto shrink-0 tabular-nums">{ago(thread.updatedAt)}</span>
+      </span>
+      <span className="mt-1 flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-sm">{thread.title}</span>
+        {failed && <span className="shrink-0 text-xs text-destructive">Stopped</span>}
+        {running && <i className="size-1.5 shrink-0 animate-pulse rounded-full bg-(--running)" title="Working" />}
+        {thread.lead && <AgentLogo name={thread.lead} className="size-3.5" />}
       </span>
     </a>
   );

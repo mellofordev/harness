@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "concurrently --kill-others --names server,web \"npm run dev -w @harness/server\" \"npm run dev -w @harness/web\"",
     "board": "tsx apps/server/src/cli.ts",
-    "test": "tsx --test apps/server/test/*.test.ts",
+    "test": "tsx --test apps/server/test/*.test.ts packages/providers/test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && npm run build -w @harness/web"
   },
