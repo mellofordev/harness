@@ -1,8 +1,8 @@
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { Tabs } from "@base-ui/react/tabs";
-import { agentNames, type AgentName, type AgentOptions, type Choice, type Choices } from "@harness/contracts";
-import { Check, Crown, Repeat, Search } from "lucide-react";
+import { agentNames, type AgentName, type AgentOptions, type Choice, type Choices, type Settings } from "@harness/contracts";
+import { Check, Crown, Minus, Plus, Repeat, Search, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { errorMessage, useAgentOptions, type Setup } from "@/lib/api";
 import { AgentLogo } from "@/components/agent-logo";
@@ -12,6 +12,88 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 const storageKey = "harness.agents";
 const takeTurns = "take-turns";
 const leadTab = "lead";
+const behaviorTab = "behavior";
+const radio =
+  "flex cursor-pointer items-start gap-3 rounded-lg border border-foreground/10 px-3.5 py-2.5 outline-none select-none hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring data-checked:border-foreground/25 data-checked:bg-foreground/8 [&_svg]:size-4";
+
+function ChoiceGroup<Value extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: Value;
+  options: { value: Value; name: string; detail: string }[];
+  onChange: (value: Value) => void;
+}) {
+  return (
+    <fieldset className="grid gap-2">
+      <legend className="mb-2 text-[13px] font-medium">{label}</legend>
+      <RadioGroup
+        aria-label={label}
+        value={value}
+        onValueChange={(next) => onChange(next as Value)}
+        className="grid grid-cols-2 gap-2"
+      >
+        {options.map((option) => (
+          <Radio.Root key={option.value} value={option.value} className={radio}>
+            <span className="grid gap-0.5 text-left">
+              <span className="text-[13px]">{option.name}</span>
+              <span className="text-xs leading-snug text-muted-foreground">{option.detail}</span>
+            </span>
+            <Radio.Indicator className="ml-auto shrink-0 pt-0.5">
+              <Check />
+            </Radio.Indicator>
+          </Radio.Root>
+        ))}
+      </RadioGroup>
+    </fieldset>
+  );
+}
+
+function BehaviorPanel({ settings, onChange }: { settings: Settings; onChange: (settings: Partial<Settings>) => void }) {
+  const budget = (next: number) => onChange({ turnBudget: Math.min(50, Math.max(1, next)) });
+  return (
+    <div className="grid min-w-0 flex-1 content-start gap-5 overflow-y-auto p-4">
+      <ChoiceGroup
+        label="How the agents work"
+        value={settings.mode}
+        onChange={(mode) => onChange({ mode })}
+        options={[
+          { value: "team", name: "Team", detail: "The lead can hand work to the others." },
+          { value: "solo", name: "Solo", detail: "The lead does everything itself." },
+        ]}
+      />
+      <ChoiceGroup
+        label="Your messages wake"
+        value={settings.wake}
+        onChange={(wake) => onChange({ wake })}
+        options={[
+          { value: "lead", name: "The lead", detail: "The lead decides who else to involve." },
+          { value: "everyone", name: "Everyone", detail: "Every agent reads and acts on it." },
+        ]}
+      />
+      <div className="grid gap-2">
+        <span className="text-[13px] font-medium" id="turn-budget">
+          Turns per message
+        </span>
+        <div className="flex items-center gap-3">
+          <div role="group" aria-labelledby="turn-budget" className="flex items-center rounded-lg border border-foreground/10">
+            <Button type="button" variant="ghost" size="icon" aria-label="Fewer turns" onClick={() => budget(settings.turnBudget - 1)}>
+              <Minus />
+            </Button>
+            <output className="w-8 text-center text-[13px] tabular-nums">{settings.turnBudget}</output>
+            <Button type="button" variant="ghost" size="icon" aria-label="More turns" onClick={() => budget(settings.turnBudget + 1)}>
+              <Plus />
+            </Button>
+          </div>
+          <p className="text-xs leading-snug text-muted-foreground">How many turns each agent may take before it waits for you.</p>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function useSavedSetup() {
   const [setup, setSetup] = useState<Setup>(() => {
@@ -234,12 +316,16 @@ export function AgentSetup({
   running,
   onLead,
   onChoices,
+  settings,
+  onSettings,
 }: {
   setup: Setup;
   isNew: boolean;
   running: boolean;
   onLead: (lead: AgentName | null) => void;
   onChoices: (choices: Choices) => void;
+  settings?: Settings;
+  onSettings?: (settings: Partial<Settings>) => void;
 }) {
   const search = useRef<HTMLInputElement>(null);
   const leadFirst = agentNames.toSorted((a, b) => Number(b === setup.lead) - Number(a === setup.lead));
@@ -279,6 +365,14 @@ export function AgentSetup({
             aria-label="Settings"
           >
             <Section value={leadTab} icon={<Crown />} title="Lead" detail={setup.lead ?? "Take turns"} />
+            {settings && (
+              <Section
+                value={behaviorTab}
+                icon={<SlidersHorizontal />}
+                title="Behavior"
+                detail={`${settings.mode === "solo" ? "Solo" : "Team"}, ${settings.turnBudget} turns`}
+              />
+            )}
             <hr className="mx-2 my-1.5 border-foreground/10" />
             {agentNames.map((agent) => (
               <AgentSection key={agent} agent={agent} choice={setup.choices[agent]} />
@@ -287,6 +381,11 @@ export function AgentSetup({
           <Tabs.Panel value={leadTab} tabIndex={-1} className="flex min-w-0 flex-1 outline-none">
             <LeadPanel lead={setup.lead} isNew={isNew} running={running} onChange={onLead} />
           </Tabs.Panel>
+          {settings && onSettings && (
+            <Tabs.Panel value={behaviorTab} tabIndex={-1} className="flex min-w-0 flex-1 outline-none">
+              <BehaviorPanel settings={settings} onChange={onSettings} />
+            </Tabs.Panel>
+          )}
           {agentNames.map((agent) => (
             <Tabs.Panel key={agent} value={agent} tabIndex={-1} className="flex min-w-0 flex-1 outline-none">
               <AgentPanel

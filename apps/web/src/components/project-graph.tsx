@@ -1,4 +1,4 @@
-import type { Entry, GitCommit, GitLane, ProjectView, Session, Thread } from "@harness/contracts";
+import { agentNames, type Entry, type GitCommit, type GitLane, type ProjectView, type Session, type Thread } from "@harness/contracts";
 import {
   Controls,
   Handle,
@@ -10,7 +10,8 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { ArrowUpRight, TriangleAlert } from "lucide-react";
+import { ArrowUpRight, Gauge, TriangleAlert } from "lucide-react";
+import { UsagePanel } from "@/components/usage-panel";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { AgentLogo } from "@/components/agent-logo";
 import { Markdown } from "@/components/markdown";
@@ -39,7 +40,11 @@ type Cluster = {
   start: number;
   end: number;
 };
-type Selection = { kind: "cluster"; id: string } | { kind: "lane"; lane: number } | { kind: "attention" };
+type Selection =
+  | { kind: "cluster"; id: string }
+  | { kind: "lane"; lane: number }
+  | { kind: "attention" }
+  | { kind: "usage" };
 type ClusterData = { cluster: Cluster; tag: { label: string; lane: number; working: Session[] } | null };
 type ClusterNode = Node<ClusterData, "cluster">;
 
@@ -190,6 +195,17 @@ function layout(view: ProjectView, threads: Thread[]) {
     }
   }
 
+  for (const item of items) {
+    if (item.kind !== "entry" || !item.entry.fromThread) continue;
+    const to = clusterOf.get(item.key)!;
+    const from = clusters
+      .filter((cluster) => cluster.threadId === item.entry.fromThread && cluster.start <= item.at)
+      .at(-1);
+    if (!from || from.id === to.id) continue;
+    const id = `message-${item.key}`;
+    edges.set(id, { id, source: from.id, target: to.id, animated: true, style: stroke(from.lane, true) });
+  }
+
   return { lanes, items, clusters, nodes, edges: [...edges.values()] };
 }
 
@@ -234,7 +250,15 @@ function ClusterMark({ cluster, selected }: { cluster: Cluster; selected: boolea
   const agents = agentsIn(cluster);
   return (
     <span className="relative grid shrink-0 place-items-center rounded-full border-2 bg-background transition-[transform,box-shadow] duration-150 ease-(--ease-out) group-hover:scale-110 group-active:scale-95" style={style}>
-      {agents.length ? <AgentLogo name={agents[0]!} className="size-3.5" /> : <span className="text-[10px] font-semibold">You</span>}
+      {agents.length ? (
+        agentNames.some((agent) => agent === agents[0]) ? (
+          <AgentLogo name={agents[0]!} className="size-3.5" />
+        ) : (
+          <span className="text-[11px] font-semibold">{agents[0]![0]}</span>
+        )
+      ) : (
+        <span className="text-[10px] font-semibold">You</span>
+      )}
       {agents.length > 1 && (
         <span className="absolute -right-2 -bottom-1.5 rounded-full border bg-background p-0.5">
           <AgentLogo name={agents[1]!} className="size-2.5" />
@@ -481,17 +505,31 @@ function LaneDetails({ lane, name, root, sessions }: { lane: Lane; name: string;
   );
 }
 
-function attention(view: ProjectView, name: (index: number) => string) {
+const behindLimit = 20;
+
+function attention(view: ProjectView, threads: Thread[], name: (index: number) => string) {
   const git = view.git;
-  if (!git) return [];
   const working = new Set(view.sessions.filter((session) => session.endedAt === null).map((session) => session.lane));
+  const stopped = threads
+    .filter((thread) => thread.projectId === view.project.id)
+    .flatMap((thread) =>
+      thread.agents
+        .filter((agent) => agent.state === "error")
+        .map((agent) => `${agent.name} stopped in “${thread.title}”${agent.error ? `: ${agent.error}` : ""}`),
+    );
   return [
-    ...git.overlaps.map(({ file, lanes }) => `${file} is changed in ${lanes.map(name).join(" and ")}`),
-    ...git.lanes.flatMap((lane, index) =>
+    ...stopped,
+    ...(git?.overlaps.map(({ file, lanes }) => `${file} is changed in ${lanes.map(name).join(" and ")}`) ?? []),
+    ...(git?.lanes.flatMap((lane, index) =>
       lane.path && lane.changed.length && !working.has(lane.path)
         ? [`${name(index)}: ${plural(lane.changed.length, "uncommitted file")}, no agent working`]
         : [],
-    ),
+    ) ?? []),
+    ...(git?.lanes.flatMap((lane, index) =>
+      !lane.base && lane.behind > behindLimit
+        ? [`${name(index)} is ${lane.behind} commits behind ${git.base ?? "the base branch"}; merging will get harder`]
+        : [],
+    ) ?? []),
   ];
 }
 
@@ -510,7 +548,7 @@ export function ProjectGraph({ thread, threads }: { thread: Thread; threads: Thr
   }
   const root = view.project.root;
   const name = (index: number) => laneName(graph.lanes[index], root);
-  const notes = attention(view, name);
+  const notes = attention(view, threads, name);
   const active = view.sessions.filter((session) => session.endedAt === null).length;
   const shown = graph.lanes.flatMap((lane, index) =>
     lane.git || graph.items.some((item) => item.lane === index) ? [index] : [],
@@ -542,11 +580,19 @@ export function ProjectGraph({ thread, threads }: { thread: Thread; threads: Thr
             );
           })}
         </span>
+        <button
+          type="button"
+          onClick={() => setSelection({ kind: "usage" })}
+          className="press ml-auto flex items-center gap-1.5 rounded-md px-2 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <Gauge className="size-3.5" />
+          Usage
+        </button>
         {notes.length > 0 && (
           <button
             type="button"
             onClick={() => setSelection({ kind: "attention" })}
-            className="press ml-auto flex items-center gap-1.5 rounded-md px-2 py-0.5 text-(--running) hover:bg-(--running)/10"
+            className="press flex items-center gap-1.5 rounded-md px-2 py-0.5 text-(--running) hover:bg-(--running)/10"
           >
             <TriangleAlert className="size-3.5" />
             {plural(notes.length, "issue")}
@@ -580,13 +626,14 @@ export function ProjectGraph({ thread, threads }: { thread: Thread; threads: Thr
           />
         </ReactFlow>
       </div>
-      <Sheet open={selection?.kind === "attention" || cluster !== undefined || lane !== undefined} onOpenChange={(open) => !open && setSelection(null)}>
+      <Sheet open={selection?.kind === "attention" || selection?.kind === "usage" || cluster !== undefined || lane !== undefined} onOpenChange={(open) => !open && setSelection(null)}>
         <SheetContent className="gap-5 p-6 sm:max-w-md" initialFocus={sheetBody}>
           <div ref={sheetBody} tabIndex={-1} className="sr-only" />
           {cluster && <ClusterDetails cluster={cluster} lane={name(cluster.lane)} threads={threads} />}
           {lane && selection?.kind === "lane" && (
             <LaneDetails lane={lane} name={name(selection.lane)} root={root} sessions={view.sessions} />
           )}
+          {selection?.kind === "usage" && <UsagePanel projectId={view.project.id} threads={threads} current={thread.id} />}
           {selection?.kind === "attention" && (
             <>
               <SheetTitle className="text-base">Needs attention</SheetTitle>

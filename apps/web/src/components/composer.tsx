@@ -25,15 +25,15 @@ function StopButton({ threadId }: { threadId: number }) {
 function ThreadSetup({ thread }: { thread: Thread }) {
   const configure = useConfigure(thread.id);
   return (
-    <>
-      <AgentSetup
-        setup={thread}
-        isNew={false}
-        running={isRunning(thread)}
-        onLead={(lead) => lead && configure.mutate({ lead })}
-        onChoices={(choices) => configure.mutate({ choices })}
-      />
-    </>
+    <AgentSetup
+      setup={thread}
+      isNew={false}
+      running={isRunning(thread)}
+      onLead={(lead) => lead && configure.mutate({ lead })}
+      onChoices={(choices) => configure.mutate({ choices })}
+      settings={thread.settings}
+      onSettings={(settings) => configure.mutate({ settings })}
+    />
   );
 }
 
@@ -79,7 +79,7 @@ export function Composer({
         />
         <div className="flex items-center justify-end gap-2 px-2.5 pb-2.5">
           {thread ? (
-            <ThreadSetup thread={thread} />
+            !thread.external && <ThreadSetup thread={thread} />
           ) : (
             <AgentSetup
               setup={setup}

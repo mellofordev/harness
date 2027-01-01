@@ -1,4 +1,4 @@
-import type { AgentName, Choices, Client, Entry, ProjectView, Thread } from "@harness/contracts";
+import type { AgentName, Choices, Client, Entry, ProjectView, Settings, Thread } from "@harness/contracts";
 import { createORPCClient, ORPCError } from "@orpc/client";
 import { RPCLink } from "@orpc/client/fetch";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -159,7 +159,8 @@ export type Setup = { lead: AgentName | null; choices: Choices };
 
 export function useConfigure(threadId: number) {
   return useMutation({
-    mutationFn: (changes: { lead?: AgentName; choices?: Choices }) => client.configure({ threadId, ...changes }),
+    mutationFn: (changes: { lead?: AgentName; choices?: Choices; settings?: Partial<Settings> }) =>
+      client.configure({ threadId, ...changes }),
     onError: (error) => toast.error(errorMessage(error, "Couldn’t save that.")),
   });
 }
@@ -189,6 +190,15 @@ export function useSend(threadId: number | null, folder: string | null, setup: S
       toast.error(errorMessage(error, "Couldn’t send your message"), {
         description: error instanceof ORPCError && error.status < 500 ? undefined : "Check that the server is running and try again.",
       }),
+  });
+}
+
+export function useProjectUsage(projectId: number, enabled: boolean) {
+  return useQuery({
+    queryKey: ["projectUsage", projectId],
+    queryFn: () => client.projectUsage({ projectId }),
+    enabled,
+    refetchInterval: enabled ? 15_000 : false,
   });
 }
 

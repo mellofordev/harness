@@ -4,11 +4,14 @@ import { DatabaseSync } from "node:sqlite";
 import { basename } from "node:path";
 import {
   agentNames,
+  defaultSettings,
   type AgentName,
   type Choices,
   type Entry,
   type Project,
+  type ProjectUsageRow,
   type Session,
+  type Settings,
   type Task,
   type UsageRow,
 } from "@harness/contracts";
@@ -25,6 +28,9 @@ export type ThreadState = {
   agents: Record<AgentName, { cursor: number; wake: boolean; turns: number }>;
   checkpoint: { entryId: number; through: number } | null;
   compactedThrough: number;
+  settings: Settings;
+  // The agent name of a session in another tool, and how far it has read its inbox.
+  external: { agent: string; cursor: number } | null;
 };
 type ThreadRow = {
   id: number;
@@ -36,7 +42,10 @@ type ThreadRow = {
   state: ThreadState;
 };
 export type Place = { projectId: number; lane: string };
-export type NewEntry = Pick<Entry, "kind" | "author" | "text"> & Partial<Pick<Entry, "to" | "task" | "sessionId">>;
+export type NewEntry = Pick<Entry, "kind" | "author" | "text"> &
+  Partial<Pick<Entry, "to" | "task" | "sessionId" | "fromThread">>;
+// A summary of a whole project (lane null) or of one worktree, written as their boards grow.
+export type Summary = { id: number; projectId: number; lane: string | null; through: number; author: string; text: string; createdAt: string };
 type EntryRow = Omit<Entry, "task"> & { taskId: number | null; taskDone: number };
 
 function parseState(json: string): ThreadState {
@@ -51,7 +60,9 @@ function parseState(json: string): ThreadState {
     questions: [],
     checkpoint: null,
     compactedThrough: 0,
+    external: null,
     ...saved,
+    settings: { ...defaultSettings, ...saved.settings },
     agents: Object.fromEntries(
       agentNames.map((name) => [name, saved.agents?.[name] ?? { cursor: 0, wake: false, turns: 0 }]),
     ) as ThreadState["agents"],
@@ -113,10 +124,26 @@ export function openStore(path: string) {
       endedAt TEXT
     );
     CREATE INDEX IF NOT EXISTS sessions_by_project ON sessions(projectId, id);
+    CREATE TABLE IF NOT EXISTS summaries (
+      id INTEGER PRIMARY KEY,
+      projectId INTEGER NOT NULL REFERENCES projects(id),
+      lane TEXT,
+      through INTEGER NOT NULL,
+      author TEXT NOT NULL,
+      text TEXT NOT NULL,
+      createdAt TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS summaries_by_project ON summaries(projectId, lane, id);
   `);
   const added = {
     threads: { state: "TEXT NOT NULL DEFAULT '{}'", projectId: "INTEGER", lane: "TEXT" },
-    entries: { to: "TEXT", taskId: "INTEGER", taskDone: "INTEGER NOT NULL DEFAULT 0", sessionId: "INTEGER" },
+    entries: {
+      to: "TEXT",
+      taskId: "INTEGER",
+      taskDone: "INTEGER NOT NULL DEFAULT 0",
+      sessionId: "INTEGER",
+      fromThread: "INTEGER",
+    },
   };
   for (const [table, columns] of Object.entries(added)) {
     const known = db.prepare("SELECT name FROM pragma_table_info(?)").all(table).map(({ name }) => name);
@@ -135,8 +162,8 @@ export function openStore(path: string) {
   const saveState = db.prepare("UPDATE threads SET state = ? WHERE id = ?");
   const touch = db.prepare("UPDATE threads SET updatedAt = ? WHERE id = ?");
   const insertEntry = db.prepare(
-    `INSERT INTO entries (threadId, kind, author, text, "to", taskId, taskDone, sessionId, createdAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+    `INSERT INTO entries (threadId, kind, author, text, "to", taskId, taskDone, sessionId, fromThread, createdAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
   );
   const projectEntriesAfter = db.prepare(
     `SELECT entries.* FROM entries JOIN threads ON threads.id = entries.threadId
@@ -161,6 +188,18 @@ export function openStore(path: string) {
   const insertUsage = db.prepare(
     `INSERT INTO usage (threadId, agent, model, purpose, input, output, cacheRead, cacheWrite, reasoning, createdAt)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const projectUsageTotals = db.prepare(
+    `SELECT usage.threadId, agent, model, purpose, COUNT(*) AS requests, SUM(input) AS input, SUM(output) AS output,
+       SUM(cacheRead) AS cacheRead, SUM(cacheWrite) AS cacheWrite, SUM(reasoning) AS reasoning
+     FROM usage JOIN threads ON threads.id = usage.threadId WHERE threads.projectId = ?
+     GROUP BY usage.threadId, agent, model, purpose ORDER BY usage.threadId, MIN(usage.id)`,
+  );
+  const insertSummary = db.prepare(
+    "INSERT INTO summaries (projectId, lane, through, author, text, createdAt) VALUES (?, ?, ?, ?, ?, ?) RETURNING *",
+  );
+  const latestSummary = db.prepare(
+    "SELECT * FROM summaries WHERE projectId = ? AND lane IS ? ORDER BY id DESC LIMIT 1",
   );
   const usageTotals = db.prepare(
     `SELECT agent, model, purpose, COUNT(*) AS requests, SUM(input) AS input, SUM(output) AS output,
@@ -219,15 +258,26 @@ export function openStore(path: string) {
       insertUsage.run(threadId, agent, model, purpose, input, output, cacheRead, cacheWrite, reasoning, now);
     },
     usage: (threadId: number) => usageTotals.all(threadId).map((row) => ({ ...row }) as UsageRow),
+    projectUsage: (projectId: number) =>
+      projectUsageTotals.all(projectId).map((row) => ({ ...row }) as ProjectUsageRow),
+    addSummary(projectId: number, lane: string | null, through: number, author: string, text: string) {
+      return { ...insertSummary.get(projectId, lane, through, author, text, new Date().toISOString()) } as Summary;
+    },
+    summary(projectId: number, lane: string | null) {
+      const row = latestSummary.get(projectId, lane);
+      return row ? ({ ...row } as Summary) : null;
+    },
     // Saves the new state together with the entries that explain it, or neither.
     commit<Result>(threadId: number, change: (add: (entry: NewEntry) => Entry) => [ThreadState, Result]) {
       db.exec("BEGIN IMMEDIATE");
       try {
-        const [state, result] = change(({ kind, author, text, to = null, task = null, sessionId = null }) => {
+        const [state, result] = change(({ kind, author, text, to = null, task = null, sessionId = null, fromThread = null }) => {
           const now = new Date().toISOString();
           if (kind !== "step" && kind !== "checkpoint") touch.run(now, threadId);
           const done = Number(task?.done ?? false);
-          return readEntry(insertEntry.get(threadId, kind, author, text, to, task?.id ?? null, done, sessionId, now));
+          return readEntry(
+            insertEntry.get(threadId, kind, author, text, to, task?.id ?? null, done, sessionId, fromThread, now),
+          );
         });
         saveState.run(JSON.stringify(state), threadId);
         db.exec("COMMIT");

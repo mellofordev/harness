@@ -2,14 +2,20 @@
   "name": "harness",
   "private": true,
   "type": "module",
-  "workspaces": ["apps/*", "packages/*"],
-  "engines": { "node": ">=22.18.0" },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "scripts": {
     "dev": "concurrently --kill-others --names server,web \"npm run dev -w @harness/server\" \"npm run dev -w @harness/web\"",
     "board": "tsx apps/server/src/cli.ts",
     "test": "tsx --test apps/server/test/*.test.ts packages/providers/test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "build": "npm run typecheck && npm run build -w @harness/web"
+    "build": "npm run typecheck && npm run build -w @harness/web",
+    "mcp": "tsx apps/server/src/mcp.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

@@ -96,6 +96,17 @@ const git = z.object({
 });
 export type Git = z.infer<typeof git>;
 
+// mode:       team lets the lead delegate; solo keeps the work with the lead
+// wake:       who a message from the user wakes
+// turnBudget: turns each agent may take per message from the user
+const settings = z.strictObject({
+  mode: z.enum(["team", "solo"]),
+  wake: z.enum(["lead", "everyone"]),
+  turnBudget: z.int().min(1).max(50),
+});
+export type Settings = z.infer<typeof settings>;
+export const defaultSettings: Settings = { mode: "team", wake: "lead", turnBudget: 12 };
+
 const thread = z.object({
   id: z.int().positive(),
   title: z.string(),
@@ -107,6 +118,9 @@ const thread = z.object({
   agents: z.array(agentStatus),
   tasks: z.array(task),
   choices,
+  settings,
+  // Set for a session in another tool, such as T3 Code, that joined the board over MCP.
+  external: z.string().nullable(),
 });
 export type Thread = z.infer<typeof thread>;
 
@@ -124,6 +138,7 @@ const entry = z.object({
   to: agentName.nullable(),
   task: z.object({ id: z.int().positive(), done: z.boolean() }).nullable(),
   sessionId: z.int().positive().nullable(),
+  fromThread: z.int().positive().nullable(),
   createdAt: z.iso.datetime(),
 });
 export type Entry = z.infer<typeof entry>;
@@ -141,6 +156,8 @@ const usageRow = z.object({
   reasoning: z.int().nonnegative(),
 });
 export type UsageRow = z.infer<typeof usageRow>;
+const projectUsageRow = usageRow.extend({ threadId: z.int().positive() });
+export type ProjectUsageRow = z.infer<typeof projectUsageRow>;
 
 const projectView = z.object({
   project,
@@ -186,7 +203,10 @@ export const contract = {
       }),
     )
     .output(thread),
-  configure: oc.input(z.strictObject({ threadId, lead: agentName.optional(), choices: choices.optional() })),
+  configure: oc.input(
+    z.strictObject({ threadId, lead: agentName.optional(), choices: choices.optional(), settings: settings.partial().optional() }),
+  ),
+  rerun: oc.input(z.strictObject({ threadId })),
   options: oc.input(z.strictObject({ agent: agentName })).output(agentOptions),
   send: oc.input(z.strictObject({ threadId, text })).output(entry),
   stop: oc.input(z.strictObject({ threadId })),
@@ -202,6 +222,19 @@ export const contract = {
   usage: oc.input(z.strictObject({ threadId })).output(z.array(usageRow)),
   projects: oc.output(z.array(project)),
   harnesses: oc.output(z.array(harness)),
+  projectUsage: oc.input(z.strictObject({ projectId: z.int().positive() })).output(z.array(projectUsageRow)),
+  // For sessions in other tools that join a project's board through the MCP server.
+  join: oc
+    .input(z.strictObject({ folder: path, agent: z.string().trim().min(1).max(60) }))
+    .output(z.object({ threadId, projectId: z.int().positive(), lane: z.string() })),
+  leave: oc.input(z.strictObject({ threadId })),
+  brief: oc.input(z.strictObject({ threadId })).output(z.string()),
+  post: oc.input(z.strictObject({ threadId, text: z.string().trim().min(1).max(4000) })).output(z.string()),
+  ask: oc
+    .input(z.strictObject({ threadId, to: threadId, text: z.string().trim().min(1).max(4000) }))
+    .output(z.string()),
+  inbox: oc.input(z.strictObject({ threadId })).output(z.string()),
+  read: oc.input(z.strictObject({ threadId, after: z.int().nonnegative().optional() })).output(z.string()),
   // Sends the project's git state, sessions and recent messages, then again whenever they change.
   // Null means nothing changed and only shows that the connection still works.
   watchProject: oc
