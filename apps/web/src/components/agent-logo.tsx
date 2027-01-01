@@ -1,4 +1,4 @@
-import { agentNames, type AgentName } from "@harness/contracts";
+import type { AgentName } from "@harness/contracts";
 
 const paths: Record<AgentName, string> = {
   "Claude Code":
@@ -8,15 +8,15 @@ const paths: Record<AgentName, string> = {
 };
 
 export function AgentLogo({ name, className = "size-4" }: { name: string; className?: string }) {
-  const agent = agentNames.find((agent) => agent === name);
-  if (!agent) return null;
+  const path = Object.entries(paths).find(([agent]) => agent === name)?.[1];
+  if (!path) return null;
   return (
     <svg
       viewBox="0 0 24 24"
       aria-hidden
-      className={`shrink-0 fill-current ${agent === "Claude Code" ? "text-(--claude)" : "text-foreground"} ${className}`}
+      className={`shrink-0 fill-current ${name === "Claude Code" ? "text-(--claude)" : "text-foreground"} ${className}`}
     >
-      <path d={paths[agent]} />
+      <path d={path} />
     </svg>
   );
 }

@@ -1,38 +1,38 @@
-import type { ProjectUsageRow, Thread } from "@harness/contracts";
+import type { Project, Session, UsageRow } from "@harness/contracts";
 import { AgentLogo } from "@/components/agent-logo";
 import { SheetDescription, SheetTitle } from "@/components/ui/sheet";
-import { useProjectUsage } from "@/lib/api";
+import { useUsage } from "@/lib/api";
+import { compact } from "@/lib/format";
 
-const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
 const exact = new Intl.NumberFormat();
 
-const total = (row: Pick<ProjectUsageRow, "input" | "output" | "cacheRead" | "cacheWrite">) =>
+const total = (row: Pick<UsageRow, "input" | "output" | "cacheRead" | "cacheWrite">) =>
   row.input + row.output + row.cacheRead + row.cacheWrite;
 
-type Group = { key: string; label: string; agent?: string; detail: string; tokens: number; rows: ProjectUsageRow[] };
+type Group = { key: string; label: string; agent?: string; detail: string; tokens: number; rows: UsageRow[] };
 
-function group(rows: ProjectUsageRow[], key: (row: ProjectUsageRow) => string, describe: (rows: ProjectUsageRow[]) => Omit<Group, "key" | "tokens" | "rows">) {
-  const groups = new Map<string, ProjectUsageRow[]>();
+function group(rows: UsageRow[], key: (row: UsageRow) => string, describe: (rows: UsageRow[]) => Omit<Group, "key" | "tokens" | "rows">) {
+  const groups = new Map<string, UsageRow[]>();
   for (const row of rows) groups.set(key(row), [...(groups.get(key(row)) ?? []), row]);
   return [...groups.entries()]
     .map(([name, members]) => ({ key: name, tokens: members.reduce((sum, row) => sum + total(row), 0), rows: members, ...describe(members) }))
     .toSorted((a, b) => b.tokens - a.tokens);
 }
 
-function sum(rows: ProjectUsageRow[], field: "input" | "output" | "cacheRead" | "cacheWrite" | "requests") {
+function sum(rows: UsageRow[], field: "input" | "output" | "cacheRead" | "cacheWrite" | "requests") {
   return rows.reduce((value, row) => value + row[field], 0);
 }
 
 function Bars({ title, groups }: { title: string; groups: Group[] }) {
   const largest = Math.max(...groups.map((item) => item.tokens), 1);
   return (
-    <section className="grid gap-2">
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-2">
       <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
-      <ul className="grid gap-2.5">
+      <ul className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
         {groups.map((item) => (
           <li
             key={item.key}
-            className="grid gap-1"
+            className="grid grid-cols-[minmax(0,1fr)] gap-1"
             title={`${exact.format(item.tokens)} tokens: ${exact.format(sum(item.rows, "input"))} input, ${exact.format(sum(item.rows, "cacheRead"))} cache read, ${exact.format(sum(item.rows, "cacheWrite"))} cache write, ${exact.format(sum(item.rows, "output"))} output`}
           >
             <span className="flex items-baseline gap-2 text-[13px]">
@@ -42,7 +42,7 @@ function Bars({ title, groups }: { title: string; groups: Group[] }) {
             </span>
             <span className="h-1.5 rounded-full bg-muted">
               <span
-                className="block h-full rounded-full bg-(--lane-0)"
+                className="block h-full rounded-full bg-(--highlight)"
                 style={{ width: `${Math.max((item.tokens / largest) * 100, 1.5)}%` }}
               />
             </span>
@@ -54,12 +54,12 @@ function Bars({ title, groups }: { title: string; groups: Group[] }) {
   );
 }
 
-export function UsagePanel({ projectId, threads, current }: { projectId: number; threads: Thread[]; current: number }) {
-  const { data, isPending } = useProjectUsage(projectId, true);
+export function UsagePanel({ project, sessions }: { project: Project; sessions: Session[] }) {
+  const { data, isPending } = useUsage(project.id);
   const rows = data ?? [];
   const tokens = rows.reduce((value, row) => value + total(row), 0);
   const cached = sum(rows, "cacheRead");
-  const titles = new Map(threads.map((thread) => [thread.id, thread.title]));
+  const titles = new Map(sessions.map((session) => [session.id, session.title]));
   const byModel = group(
     rows,
     (row) => `${row.agent}:${row.model ?? "default"}`,
@@ -72,11 +72,11 @@ export function UsagePanel({ projectId, threads, current }: { projectId: number;
       };
     },
   );
-  const byThread = group(
+  const bySession = group(
     rows,
-    (row) => String(row.threadId),
+    (row) => String(row.sessionId),
     (members) => ({
-      label: `${members[0]!.threadId === current ? "This thread · " : ""}${titles.get(members[0]!.threadId) ?? `Thread ${members[0]!.threadId}`}`,
+      label: titles.get(members[0]!.sessionId) ?? `Session ${members[0]!.sessionId}`,
       detail: `${exact.format(sum(members, "requests"))} requests`,
     }),
   );
@@ -84,14 +84,14 @@ export function UsagePanel({ projectId, threads, current }: { projectId: number;
     <>
       <header className="grid gap-1 pr-8">
         <SheetTitle className="text-[15px] font-medium">Token usage</SheetTitle>
-        <SheetDescription>Every thread in this project, including summaries.</SheetDescription>
+        <SheetDescription>Every session in {project.name}, including summaries.</SheetDescription>
       </header>
       {isPending ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">No usage recorded yet.</p>
       ) : (
-        <div className="grid min-h-0 flex-1 content-start gap-6 overflow-y-auto pr-1">
+        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] content-start gap-6 overflow-y-auto pr-1">
           <dl className="grid grid-cols-3 gap-2">
             {[
               { name: "Tokens", value: compact.format(tokens) },
@@ -105,7 +105,7 @@ export function UsagePanel({ projectId, threads, current }: { projectId: number;
             ))}
           </dl>
           <Bars title="By agent and model" groups={byModel} />
-          <Bars title="By thread" groups={byThread} />
+          <Bars title="By session" groups={bySession} />
         </div>
       )}
     </>

@@ -1,12 +1,10 @@
-import type { Thread } from "@harness/contracts";
 import { ArrowUp, Square } from "lucide-react";
 import { useState } from "react";
-import { isRunning, useConfigure, useSend, useStop } from "@/lib/api";
-import { AgentSetup, useSavedSetup } from "@/components/agent-setup";
+import { useSend, useStop, type Target } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 
-function StopButton({ threadId }: { threadId: number }) {
-  const stop = useStop(threadId);
+function StopButton({ sessionId }: { sessionId: number }) {
+  const stop = useStop(sessionId);
   return (
     <Button
       type="button"
@@ -22,35 +20,11 @@ function StopButton({ threadId }: { threadId: number }) {
   );
 }
 
-function ThreadSetup({ thread }: { thread: Thread }) {
-  const configure = useConfigure(thread.id);
-  return (
-    <AgentSetup
-      setup={thread}
-      isNew={false}
-      running={isRunning(thread)}
-      onLead={(lead) => lead && configure.mutate({ lead })}
-      onChoices={(choices) => configure.mutate({ choices })}
-      settings={thread.settings}
-      onSettings={(settings) => configure.mutate({ settings })}
-    />
-  );
-}
-
-export function Composer({
-  thread,
-  folder = null,
-  placeholder,
-}: {
-  thread?: Thread;
-  folder?: string | null;
-  placeholder: string;
-}) {
-  const threadId = thread?.id ?? null;
-  const running = thread !== undefined && isRunning(thread);
-  const [setup, saveSetup] = useSavedSetup();
+// Starts a session in a folder, or writes to one.
+export function Composer({ target, placeholder, running = false }: { target: Target; placeholder: string; running?: boolean }) {
   const [draft, setDraft] = useState("");
-  const send = useSend(threadId, folder, setup);
+  const send = useSend(target);
+  const isNew = "folder" in target;
   const empty = !draft.trim();
 
   return (
@@ -66,7 +40,7 @@ export function Composer({
           autoFocus
           aria-label="Message"
           placeholder={placeholder}
-          className={`field-sizing-content block max-h-[40dvh] ${threadId === null ? "min-h-20" : "min-h-11"} w-full resize-none bg-transparent px-4 pt-3.5 text-[15px] leading-relaxed outline-none placeholder:text-muted-foreground`}
+          className={`field-sizing-content block max-h-[40dvh] ${isNew ? "min-h-20" : "min-h-11"} w-full resize-none bg-transparent px-4 pt-3.5 text-[15px] leading-relaxed outline-none placeholder:text-muted-foreground`}
           maxLength={20_000}
           value={draft}
           readOnly={send.isPending}
@@ -78,18 +52,7 @@ export function Composer({
           }}
         />
         <div className="flex items-center justify-end gap-2 px-2.5 pb-2.5">
-          {thread ? (
-            !thread.external && <ThreadSetup thread={thread} />
-          ) : (
-            <AgentSetup
-              setup={setup}
-              isNew
-              running={false}
-              onLead={(lead) => saveSetup({ ...setup, lead })}
-              onChoices={(choices) => saveSetup({ ...setup, choices })}
-            />
-          )}
-          {running && threadId !== null && <StopButton threadId={threadId} />}
+          {running && !isNew && <StopButton sessionId={target.sessionId} />}
           {(!running || !empty) && (
             <Button
               type="submit"

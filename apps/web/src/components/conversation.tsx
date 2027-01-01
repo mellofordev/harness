@@ -1,4 +1,4 @@
-import type { Entry } from "@harness/contracts";
+import type { Message, Session } from "@harness/contracts";
 import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import {
@@ -12,10 +12,11 @@ import {
 import { time } from "@/lib/format";
 import { AgentLogo } from "./agent-logo";
 import { Markdown } from "./markdown";
+import { SessionCard } from "./session-card";
 
 const previewSize = 4;
 
-function Work({ steps, active }: { steps: Entry[]; active: boolean }) {
+function Work({ steps, active }: { steps: Message[]; active: boolean }) {
   const [open, setOpen] = useState(false);
   const shown = open ? steps : active ? steps.slice(-previewSize) : [];
   return (
@@ -49,67 +50,83 @@ function Work({ steps, active }: { steps: Entry[]; active: boolean }) {
   );
 }
 
-function Item({ entry }: { entry: Entry }) {
-  if (entry.kind === "notice") {
+function Item({ message }: { message: Message }) {
+  if (message.kind === "notice") {
     return (
       <p className="py-2 text-[13px] text-muted-foreground">
-        {entry.author} {entry.text}
+        {message.author} {message.text}
       </p>
     );
   }
-  if (entry.author === "You") {
+  if (message.author === "You") {
     return (
-      <div className="ml-auto w-fit max-w-[80%] rounded-2xl bg-muted px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
-        {entry.text}
+      <div className="ml-auto grid w-fit max-w-[80%] justify-items-end gap-1">
+        {message.fromSession !== null && <span className="text-xs text-muted-foreground">In the session this was opened from</span>}
+        <div className="rounded-2xl bg-muted px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+          {message.text}
+        </div>
       </div>
     );
   }
   return (
     <article className="py-2">
       <header className="mb-2 flex items-center gap-2 text-[13px]">
-        <AgentLogo name={entry.author} />
-        <span className="font-medium">{entry.author}</span>
-        <time className="text-xs text-muted-foreground" dateTime={entry.createdAt}>
-          {time(entry.createdAt)}
+        <AgentLogo name={message.author} />
+        <span className="font-medium">{message.author}</span>
+        {message.fromSession !== null && <span className="text-xs text-muted-foreground">opened this session</span>}
+        <time className="text-xs text-muted-foreground" dateTime={message.createdAt}>
+          {time(message.createdAt)}
         </time>
       </header>
-      <Markdown>{entry.text}</Markdown>
+      <Markdown>{message.text}</Markdown>
     </article>
   );
 }
 
-function group(entries: Entry[]) {
-  const groups: (Entry | Entry[])[] = [];
-  for (const entry of entries) {
-    if (entry.kind === "board" || entry.kind === "checkpoint") continue;
-    const last = groups.at(-1);
-    if (entry.kind !== "step") groups.push(entry);
-    else if (Array.isArray(last)) last.push(entry);
-    else groups.push([entry]);
+type Part = Message | Message[] | Session;
+
+// Messages with the sessions opened along the way, in the order they happened.
+function partsOf(messages: Message[], opened: Session[]) {
+  const parts: Part[] = [];
+  const pending = [...opened];
+  for (const message of messages) {
+    while (pending.length && pending[0]!.createdAt < message.createdAt) parts.push(pending.shift()!);
+    if (message.kind === "board" || message.kind === "checkpoint") continue;
+    const last = parts.at(-1);
+    if (message.kind !== "step") parts.push(message);
+    else if (Array.isArray(last)) last.push(message);
+    else parts.push([message]);
   }
-  return groups;
+  return [...parts, ...pending];
 }
 
-export function Conversation({ entries, running }: { entries: Entry[]; running: boolean }) {
-  const groups = group(entries);
+export function Conversation({ messages, opened, status }: { messages: Message[]; opened: Session[]; status: Session["status"] }) {
+  const parts = partsOf(messages, opened);
+  const running = status === "working";
   return (
     <MessageScrollerProvider autoScroll defaultScrollPosition="end">
       <MessageScroller className="flex-1">
         <MessageScrollerViewport aria-label="Conversation" className="outline-none">
           <MessageScrollerContent className="column gap-3 py-8">
-            {groups.map((item, index) => {
-              const id = String(Array.isArray(item) ? item[0]!.id : item.id);
+            {parts.map((part, index) => {
+              const id = Array.isArray(part) ? `${part[0]!.id}` : "status" in part ? `session-${part.id}` : `${part.id}`;
               return (
                 <MessageScrollerItem messageId={id} key={id}>
-                  {Array.isArray(item) ? (
-                    <Work steps={item} active={running && index === groups.length - 1} />
+                  {Array.isArray(part) ? (
+                    <Work steps={part} active={running && index === parts.length - 1} />
+                  ) : "status" in part ? (
+                    <SessionCard session={part} />
                   ) : (
-                    <Item entry={item} />
+                    <Item message={part} />
                   )}
                 </MessageScrollerItem>
               );
             })}
-            {running && <p className="shimmer w-fit text-[13px] text-muted-foreground">Working…</p>}
+            {(running || status === "waiting") && (
+              <p className="shimmer w-fit text-[13px] text-muted-foreground">
+                {running ? "Working…" : "Waiting for the sessions opened from here…"}
+              </p>
+            )}
           </MessageScrollerContent>
         </MessageScrollerViewport>
         <MessageScrollerButton className="rounded-full" />

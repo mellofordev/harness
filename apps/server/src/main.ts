@@ -2,7 +2,8 @@ import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RPCHandler } from "@orpc/server/node";
-import { claude, codex } from "@harness/providers";
+import { agentNames } from "@harness/contracts";
+import { claude, codex, installed } from "@harness/providers";
 import { createHarness } from "./harness.ts";
 import { openStore } from "./store.ts";
 
@@ -12,14 +13,19 @@ const harness = createHarness(
   store,
   { "Claude Code": claude, Codex: codex },
   resolve(root, "projects"),
+  () => agentNames.filter(installed),
 );
 const handler = new RPCHandler(harness.router);
+
+const hosts = ["127.0.0.1", "localhost"];
+const origins = hosts.map((host) => `http://${host}:5173`);
+const addresses = hosts.flatMap((host) => [`${host}:4317`, `${host}:5173`]);
 
 const server = createServer(async (request, response) => {
   const origin = request.headers.origin;
   if (
-    (origin && origin !== "http://127.0.0.1:5173") ||
-    !["127.0.0.1:4317", "127.0.0.1:5173"].includes(request.headers.host ?? "")
+    (origin && !origins.includes(origin)) ||
+    !addresses.includes(request.headers.host ?? "")
   ) {
     response.writeHead(403).end();
     return;

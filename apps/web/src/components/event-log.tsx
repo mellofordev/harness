@@ -1,4 +1,4 @@
-import type { Entry } from "@harness/contracts";
+import type { Message } from "@harness/contracts";
 import { CircleAlert, FileText, MessageSquare, Milestone, TerminalSquare } from "lucide-react";
 import { useMemo, useState } from "react";
 import { AgentLogo } from "@/components/agent-logo";
@@ -13,40 +13,40 @@ const filters: { value: Filter; name: string }[] = [
   { value: "problems", name: "Problems" },
 ];
 
-const problem = (entry: Entry) =>
-  (entry.kind === "step" && entry.text.startsWith("Failed: ")) ||
-  (entry.kind === "notice" && /stopped|failed|turn limit|restarted|without posting|still open/.test(entry.text));
+const problem = (message: Message) =>
+  (message.kind === "step" && message.text.startsWith("Failed: ")) ||
+  (message.kind === "notice" && /stopped|failed|turn limit|restarted/.test(message.text));
 
-function matches(entry: Entry, filter: Filter) {
+function matches(message: Message, filter: Filter) {
   if (filter === "all") return true;
-  if (filter === "problems") return problem(entry);
-  if (filter === "work") return entry.kind === "step";
-  return entry.kind === "chat" || entry.kind === "board";
+  if (filter === "problems") return problem(message);
+  if (filter === "work") return message.kind === "step";
+  return message.kind === "chat" || message.kind === "board";
 }
 
-function Icon({ entry }: { entry: Entry }) {
-  if (problem(entry)) return <CircleAlert className="size-3.5 text-destructive" />;
-  if (entry.kind === "step") return <TerminalSquare className="size-3.5 text-muted-foreground" />;
-  if (entry.kind === "checkpoint") return <Milestone className="size-3.5 text-muted-foreground" />;
-  if (entry.kind === "notice") return <FileText className="size-3.5 text-muted-foreground" />;
+function Icon({ message }: { message: Message }) {
+  if (problem(message)) return <CircleAlert className="size-3.5 text-destructive" />;
+  if (message.kind === "step") return <TerminalSquare className="size-3.5 text-muted-foreground" />;
+  if (message.kind === "checkpoint") return <Milestone className="size-3.5 text-muted-foreground" />;
+  if (message.kind === "notice") return <FileText className="size-3.5 text-muted-foreground" />;
   return <MessageSquare className="size-3.5 text-muted-foreground" />;
 }
 
-function describe(entry: Entry) {
-  if (entry.kind === "notice") return `${entry.author} ${entry.text}`;
-  if (entry.kind === "checkpoint") return `Checkpoint: ${entry.text}`;
-  const text = entry.kind === "step" && entry.text.startsWith("Failed: ") ? entry.text.slice(8) : entry.text;
-  const to = entry.to ? ` → ${entry.to}` : entry.fromThread ? ` (from thread ${entry.fromThread})` : "";
-  return entry.kind === "step" ? text : `${entry.author}${to}: ${text}`;
+function describe(message: Message) {
+  if (message.kind === "notice") return `${message.author} ${message.text}`;
+  if (message.kind === "checkpoint") return `Checkpoint: ${message.text}`;
+  const text = message.kind === "step" && message.text.startsWith("Failed: ") ? message.text.slice(8) : message.text;
+  const to = message.to ? ` → ${message.to}` : message.fromSession ? ` (from session ${message.fromSession})` : "";
+  return message.kind === "step" ? text : `${message.author}${to}: ${text}`;
 }
 
-export function EventLog({ entries }: { entries: Entry[] }) {
+export function EventLog({ messages }: { messages: Message[] }) {
   const [filter, setFilter] = useState<Filter>("all");
   const counts = useMemo(
-    () => Object.fromEntries(filters.map(({ value }) => [value, entries.filter((entry) => matches(entry, value)).length])),
-    [entries],
+    () => Object.fromEntries(filters.map(({ value }) => [value, messages.filter((message) => matches(message, value)).length])),
+    [messages],
   );
-  const shown = entries.filter((entry) => matches(entry, filter)).toReversed();
+  const shown = messages.filter((message) => matches(message, filter)).toReversed();
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div role="tablist" aria-label="Filter" className="flex shrink-0 gap-1 px-5 pt-1 pb-3">
@@ -66,25 +66,25 @@ export function EventLog({ entries }: { entries: Entry[] }) {
       </div>
       {shown.length ? (
         <ol className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">
-          {shown.map((entry) => (
+          {shown.map((message) => (
             <li
-              key={entry.id}
+              key={message.id}
               className="grid grid-cols-[4.5rem_1rem_1rem_1fr] items-start gap-x-2.5 rounded-md px-2 py-1.5 text-[13px] transition-colors hover:bg-muted/50"
             >
-              <time className="pt-px text-xs text-muted-foreground tabular-nums" dateTime={entry.createdAt}>
-                {time(entry.createdAt)}
+              <time className="pt-px text-xs text-muted-foreground tabular-nums" dateTime={message.createdAt}>
+                {time(message.createdAt)}
               </time>
               <span className="grid h-5 place-items-center">
-                <Icon entry={entry} />
+                <Icon message={message} />
               </span>
               <span className="grid h-5 place-items-center">
-                <AgentLogo name={entry.author} className="size-3.5" />
+                <AgentLogo name={message.author} className="size-3.5" />
               </span>
               <span
-                className={`line-clamp-2 leading-5 [overflow-wrap:anywhere] ${problem(entry) ? "text-destructive" : entry.kind === "step" ? "text-muted-foreground" : ""}`}
-                title={entry.text.length > 160 ? entry.text : undefined}
+                className={`line-clamp-2 leading-5 [overflow-wrap:anywhere] ${problem(message) ? "text-destructive" : message.kind === "step" ? "text-muted-foreground" : ""}`}
+                title={message.text.length > 160 ? message.text : undefined}
               >
-                {describe(entry)}
+                {describe(message)}
               </span>
             </li>
           ))}

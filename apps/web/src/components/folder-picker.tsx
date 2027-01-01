@@ -12,26 +12,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-const storageKey = "harness.folder";
-
-export function useChosenFolder() {
-  const [folder, setFolder] = useState(() => {
-    try {
-      return localStorage.getItem(storageKey);
-    } catch {
-      return null;
-    }
-  });
-  function choose(next: string | null) {
-    setFolder(next);
-    try {
-      if (next) localStorage.setItem(storageKey, next);
-      else localStorage.removeItem(storageKey);
-    } catch {}
-  }
-  return [folder, choose] as const;
-}
-
 const row =
   "flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm outline-none hover:bg-muted focus-visible:bg-muted [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground";
 const field =
@@ -182,13 +162,13 @@ export function FolderMenu({
             <Button
               variant="ghost"
               size="sm"
-              className="mt-2 ml-1.5 max-w-full gap-2 font-normal text-muted-foreground"
+              className="max-w-full gap-2 font-normal text-muted-foreground"
               title={folder ?? undefined}
             />
           }
         >
           <Folder />
-          <span className="truncate">{folder ? folderName(folder) : "New project"}</span>
+          <span className="truncate">{folder ? folderName(folder) : "New folder"}</span>
           <ChevronDown />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-80 max-w-[calc(100vw-2rem)]">
@@ -209,9 +189,9 @@ export function FolderMenu({
           <DropdownMenuItem onClick={() => onChange(null)}>
             <FolderPlus />
             <span className="min-w-0">
-              <span className="block">New project</span>
+              <span className="block">New folder</span>
               <span className="block text-xs text-muted-foreground">
-                Creates a folder in harness/projects
+                Created in harness/projects
               </span>
             </span>
             {folder === null && <Check className="ml-auto" />}
@@ -222,7 +202,7 @@ export function FolderMenu({
         <DialogContent className="gap-4 p-5 sm:max-w-lg">
           <DialogTitle>Choose a folder</DialogTitle>
           <DialogDescription>
-            Both agents can create, change and delete files in it without asking you.
+            Agents can create, change and delete files in it without asking you.
           </DialogDescription>
           <FolderBrowser
             start={folder ?? "~"}

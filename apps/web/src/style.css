@@ -82,12 +82,7 @@
   --send: #2f62e8;
   --claude: #b0532f;
   --running: #d97706;
-  --lane-0: #2f62e8;
-  --lane-1: #0f8a68;
-  --lane-2: #c2410c;
-  --lane-3: #7c4ddb;
-  --lane-4: #c0267a;
-  --lane-5: #0e7c96;
+  --highlight: #2f62e8;
   --radius: .55rem;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
@@ -116,12 +111,7 @@
   --send: #3b6cf0;
   --claude: #e29072;
   --running: #f5a524;
-  --lane-0: #6b93ff;
-  --lane-1: #34c99a;
-  --lane-2: #fb8a4c;
-  --lane-3: #a98bff;
-  --lane-4: #f06aae;
-  --lane-5: #3cc1de;
+  --highlight: #6b93ff;
 }
 
 body { letter-spacing: -.011em; font-feature-settings: 'cv11', 'ss03'; font-optical-sizing: auto; -webkit-font-smoothing: antialiased; }
@@ -152,15 +142,11 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
 .press { transition: transform 160ms var(--ease-out), background-color 150ms ease, color 150ms ease; }
 .press:active { transform: scale(0.97); }
 
-.graph-node { transition: opacity 250ms var(--ease-out), transform 250ms var(--ease-out); }
-@starting-style { .graph-node { opacity: 0; transform: translateY(6px) scale(0.98); } }
-
 .view-enter { transition: opacity 180ms var(--ease-out); }
 @starting-style { .view-enter { opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; }
   .press:active { transform: none; }
-  @starting-style { .graph-node { transform: none; } }
   [data-slot="sheet-content"] { --tw-translate-x: 0 !important; --tw-translate-y: 0 !important; }
 }
