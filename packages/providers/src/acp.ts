@@ -9,16 +9,14 @@ import {
   ndJsonStream,
   type NewSessionRequest,
   PROTOCOL_VERSION,
-  RequestError,
   type RequestPermissionRequest,
-  type SessionConfigOption,
   type SessionUpdate,
   type ToolCall,
   type Usage,
 } from "@agentclientprotocol/sdk/unstable";
 import { McpServer } from "@modelcontextprotocol/server";
 import { loginEnvironment, SetupError } from "./environment.ts";
-import type { AgentEvent, AgentOptions, AgentProvider, AgentSession, AgentTool, Tokens } from "./index.ts";
+import type { AgentEvent, AgentProvider, AgentSession, AgentTool, Tokens } from "./index.ts";
 
 export const toolServer = "harness_board";
 
@@ -28,11 +26,13 @@ export type Adapter = {
   env: Record<string, string>;
   mode: string;
   meta?: Record<string, unknown>;
-  hiddenEfforts?: string[];
+  readsSteers?: boolean;
 };
+// An extension that the Claude Code and Codex adapters share.
+const steeringMethod = "_session/steering";
 const denialLimit = 3;
 type OpenOptions = Parameters<AgentProvider["open"]>[0];
-type Launch = { cwd: string; signal: AbortSignal };
+type Launch = { cwd: string; signal: AbortSignal; web?: boolean };
 
 function start(adapter: Adapter, { cwd, signal }: Launch, app: ReturnType<typeof client>, onClose = () => {}) {
   signal.throwIfAborted();
@@ -61,62 +61,17 @@ function start(adapter: Adapter, { cwd, signal }: Launch, app: ReturnType<typeof
 }
 
 async function initialize(agent: ReturnType<typeof start>["agent"]) {
-  const { agentCapabilities, protocolVersion } = await agent.request(methods.agent.initialize, {
+  const { agentCapabilities, protocolVersion, _meta } = await agent.request(methods.agent.initialize, {
     protocolVersion: PROTOCOL_VERSION,
     clientInfo: { name: "harness", version: "0.1.0" },
     clientCapabilities: { elicitation: { form: {} } },
   });
-  return protocolVersion === PROTOCOL_VERSION ? agentCapabilities : undefined;
-}
-
-function select(options: SessionConfigOption[] | null | undefined, category: string) {
-  const option = options?.find((option) => option.category === category);
-  if (option?.type !== "select") return;
-  return {
-    id: option.id,
-    current: option.currentValue,
-    values: option.options.flatMap((item) => ("options" in item ? item.options : [item])),
-  };
-}
-
-export async function readOptions(adapter: Adapter, launch: Launch): Promise<AgentOptions> {
-  const { agent, close } = start(adapter, launch, client({ name: "harness" }));
-  try {
-    const capabilities = await initialize(agent);
-    if (!capabilities?.sessionCapabilities?.options) {
-      return { model: null, models: [], effort: null, efforts: [] };
-    }
-    const { configOptions } = await agent.request(methods.agent.session.options, {
-      cwd: launch.cwd,
-      _meta: adapter.meta,
-    });
-    const model = select(configOptions, "model");
-    const effort = select(configOptions, "thought_level");
-    // An agent's "default" entry repeats another one, so point to the entry it stands for.
-    const fallback = model?.values.find(({ value }) => value === "default")?.description;
-    const named = model?.values.find(({ value, name }) => value !== "default" && name === fallback);
-    const current = model?.current === "default" ? (named?.value ?? "default") : model?.current;
-    const list = (values: { value: string; name: string }[] = []) =>
-      values.map(({ value, name }) => ({
-        value,
-        name: name === "Xhigh" ? "Extra high" : name.replace(/ \(recommended\)$/, ""),
-      }));
-    return {
-      model: current ?? null,
-      models: list(model?.values).filter(({ value }) => value !== "default" || current === "default"),
-      effort: effort?.current ?? null,
-      efforts: list(effort?.values).filter(
-        ({ value }) => !adapter.hiddenEfforts?.includes(value) && (value !== "default" || effort?.current === "default"),
-      ),
-    };
-  } finally {
-    close();
-  }
+  const steering = (_meta?.steering as { supported?: unknown } | undefined)?.supported === true;
+  return { capabilities: protocolVersion === PROTOCOL_VERSION ? agentCapabilities : undefined, steering };
 }
 
 export function acpProvider(prepare: (launch: Launch) => Promise<Adapter>): AgentProvider {
   return {
-    options: async (launch) => readOptions(await prepare(launch), launch),
     open: async (options) => openAcp(await prepare(options), options),
   };
 }
@@ -220,6 +175,9 @@ export async function openAcp(adapter: Adapter, options: OpenOptions): Promise<A
     }
   }
   function update(change: SessionUpdate) {
+    if (change.sessionUpdate === "usage_update" && change.size > 0) {
+      emit({ type: "context", used: change.used, size: change.size });
+    }
     if (change.sessionUpdate === "agent_message_chunk" && change.content.type === "text") {
       if (change.messageId !== messageId) flushMessage();
       messageId = change.messageId;
@@ -256,7 +214,7 @@ export async function openAcp(adapter: Adapter, options: OpenOptions): Promise<A
     events.end();
   });
   try {
-    const capabilities = await initialize(agent);
+    const { capabilities, steering } = await initialize(agent);
     if (!capabilities?.mcpCapabilities?.acp || !capabilities.sessionCapabilities?.systemPrompt) {
       throw new SetupError(`${adapter.name} can't use the message board. Update its CLI.`);
     }
@@ -267,9 +225,7 @@ export async function openAcp(adapter: Adapter, options: OpenOptions): Promise<A
       systemPrompt: { mode: "append", content: [{ type: "text", text: instructions }] },
       _meta: adapter.meta,
     };
-    const session = await agent.request(methods.agent.session.new, request);
-    const { sessionId } = session;
-    let { configOptions } = session;
+    const { sessionId } = await agent.request(methods.agent.session.new, request);
     await agent.request(methods.agent.session.setMode, { sessionId, modeId: adapter.mode });
 
     async function prompt(text: string) {
@@ -300,28 +256,8 @@ export async function openAcp(adapter: Adapter, options: OpenOptions): Promise<A
       } else emit({ type: "error", message: `${adapter.name} stopped early (${stopReason}).` });
     }
 
-    async function set(category: string, value: string) {
-      const option = select(configOptions, category);
-      if (!option || option.current === value) return;
-      const request = { sessionId, configId: option.id, value };
-      ({ configOptions } = await agent.request(methods.agent.session.setConfigOption, request));
-    }
-
     return {
       events,
-      async choose({ model, effort }) {
-        const models = select(configOptions, "model");
-        const name = models?.values.find(({ value }) => value === model)?.name;
-        if (!name) throw new SetupError(`${adapter.name} no longer offers ${model}. Choose another model.`);
-        await set("model", model).catch((cause) => {
-          const detail = cause instanceof RequestError && (cause.data as { details?: unknown } | undefined)?.details;
-          const reason = typeof detail === "string" ? ` ${detail.replace(/^API error: \d+ /, "").replace(/ · .*/, "")}.` : "";
-          throw new SetupError(`${adapter.name} can't use ${name}.${reason} Choose another model.`, { cause });
-        });
-        // Models can differ in the levels they support. An unsupported one leaves the model's default.
-        const supported = select(configOptions, "thought_level")?.values.some(({ value }) => value === effort);
-        if (effort && supported) await set("thought_level", effort);
-      },
       async send(text) {
         interrupted = false;
         runTurn(text).catch((cause) => {
@@ -330,6 +266,19 @@ export async function openAcp(adapter: Adapter, options: OpenOptions): Promise<A
           emit({ type: "error", message: `${adapter.name} failed. Check login and plan usage.` });
         });
       },
+      ...(steering
+        ? {
+            readsSteers: adapter.readsSteers,
+            async steer(text: string) {
+              const { outcome } = await agent.request<{ outcome: string }>(steeringMethod, {
+                sessionId,
+                prompt: [{ type: "text", text }],
+                _meta: { steering: { idleBehavior: "promptRequired" } },
+              });
+              return outcome === "injected";
+            },
+          }
+        : {}),
       async interrupt() {
         interrupted = true;
         await agent.notify(methods.agent.session.cancel, { sessionId });

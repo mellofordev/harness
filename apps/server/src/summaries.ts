@@ -1,10 +1,9 @@
-import type { AgentChoice, AgentProvider, AgentTool, Tokens } from "@harness/providers";
+import type { AgentProvider, AgentTool, Tokens } from "@harness/providers";
 
 const writeLimit = 10 * 60_000;
 export const summaryLimit = 6_000;
 
-const instructions = `You write summaries of a team's message board for the people and agents who join
-later. You can read the board through tools but you can't change files, and nobody can answer
+const instructions = `You write summaries of a message board for the agents who join later. You can read the board through tools but you can't change files, and nobody can answer
 questions while you work. Reply with only the summary.`;
 
 // Long summaries are cut at a paragraph or sentence and say so, so a reader knows something is missing.
@@ -23,7 +22,6 @@ export async function writeSummary(options: {
   cwd: string;
   prompt: string;
   tools: AgentTool[];
-  choice?: AgentChoice;
   onUsage?: (models: { model: string | null; tokens: Tokens }[]) => void;
   signal?: AbortSignal;
 }): Promise<string | null> {
@@ -48,7 +46,6 @@ export async function writeSummary(options: {
         return null;
       })();
       const aborted = new Promise<null>((resolve) => controller.signal.addEventListener("abort", () => resolve(null)));
-      if (options.choice) await session.choose(options.choice);
       await session.send(options.prompt);
       return await Promise.race([reply, aborted]);
     } finally {

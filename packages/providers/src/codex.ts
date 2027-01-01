@@ -15,7 +15,7 @@ export const codex = acpProvider(async (options) => {
   const names = (JSON.parse(servers) as { name: string }[]).map(({ name }) => name);
   const config = {
     model_provider: "openai",
-    web_search: "disabled",
+    web_search: options.web ? "live" : "disabled",
     agents: { enabled: false },
     features: Object.fromEntries(disabled.map((feature) => [feature, false])),
     mcp_servers: Object.fromEntries(names.map((name) => [name, { enabled: false }])),
@@ -26,7 +26,5 @@ export const codex = acpProvider(async (options) => {
     env: { CODEX_PATH: cli, CODEX_CONFIG: JSON.stringify(config), NO_BROWSER: "1" },
     // Approval requests come to the harness, which rejects them.
     mode: "workspace-write",
-    // These make Codex delegate or keep going on its own, which the harness decides instead.
-    hiddenEfforts: ["ultra", "persistent"],
   };
 });

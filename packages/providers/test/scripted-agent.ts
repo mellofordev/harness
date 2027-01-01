@@ -5,8 +5,6 @@ import {
   methods,
   ndJsonStream,
   type McpServerAcp,
-  RequestError,
-  type SessionConfigOption,
   type SessionUpdate,
 } from "@agentclientprotocol/sdk/unstable";
 
@@ -17,46 +15,35 @@ let serverId = "";
 let instructions = "";
 let mode = "";
 let cancel = () => {};
-const chosen: Record<string, string> = {
-  model: process.env.SCRIPT === "default" ? "default" : "small",
-  effort: "low",
-};
-const configOptions = (): SessionConfigOption[] =>
-  Object.entries({ model: ["default", "small", "big", "paid"], effort: ["default", "low", "high", "endless"] }).map(([id, values]) => ({
-    id,
-    name: id,
-    type: "select",
-    category: id === "model" ? "model" : "thought_level",
-    currentValue: chosen[id]!,
-    options: values.map((value) => ({ value, name: value.toUpperCase(), description: value === "default" ? "BIG" : "" })),
-  }));
+let steered: ((text: string) => void) | undefined;
 
 agent({ name: "scripted" })
   .onRequest(methods.agent.initialize, ({ params }) => ({
     protocolVersion: params.protocolVersion,
+    _meta: { steering: { supported: process.env.SCRIPT !== "no-steering" } },
     agentCapabilities: {
       mcpCapabilities: { acp: supportsBoard },
-      sessionCapabilities: { systemPrompt: {}, options: {} },
+      sessionCapabilities: { systemPrompt: {} },
     },
   }))
   .onRequest(methods.agent.session.new, ({ params }) => {
     serverId = (params.mcpServers[0] as McpServerAcp).serverId;
     instructions = JSON.stringify(params.systemPrompt);
-    return { sessionId, configOptions: configOptions() };
-  })
-  .onRequest(methods.agent.session.options, () => ({ configOptions: configOptions() }))
-  .onRequest(methods.agent.session.setConfigOption, ({ params }) => {
-    if (params.value === "paid") {
-      const details = "API error: 429 Usage credits are required for this model · model not changed";
-      throw new RequestError(-32603, "Internal error", { details });
-    }
-    chosen[params.configId] = String(params.value);
-    return { configOptions: configOptions() };
+    return { sessionId };
   })
   .onRequest(methods.agent.session.setMode, ({ params }) => {
     mode = params.modeId;
     return {};
   })
+  .onRequest(
+    "_session/steering",
+    (params) => params as { prompt: { text: string }[]; _meta: unknown },
+    ({ params }) => {
+      if (!steered) return { outcome: "promptRequired", reason: "noRunningTurn" };
+      steered(`${params.prompt[0]!.text} ${JSON.stringify(params._meta)}`);
+      return { outcome: "injected" };
+    },
+  )
   .onNotification(methods.agent.session.cancel, () => cancel())
   .onNotification(methods.agent.mcp.message, mcp.handleNotification)
   .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
@@ -108,11 +95,16 @@ agent({ name: "scripted" })
       });
       await say(answer.action, "e");
     }
+    if (prompt === "listen") {
+      await say("Listening", "g");
+      await say(await new Promise<string>((resolve) => (steered = resolve)), "h");
+      steered = undefined;
+    }
     if (prompt === "wait") {
       await new Promise<void>((resolve) => (cancel = resolve));
       return { stopReason: "cancelled" };
     }
-    if (prompt === "choice") await say(`${chosen.model} ${chosen.effort}`, "f");
+    if (prompt === "fill") await update({ sessionUpdate: "usage_update", used: 150, size: 200 });
     if (prompt === "refuse") return { stopReason: "refusal" };
     if (prompt === "usage") {
       const usage = { totalTokens: 18, inputTokens: 3, outputTokens: 5, cachedReadTokens: 10, thoughtTokens: 2 };

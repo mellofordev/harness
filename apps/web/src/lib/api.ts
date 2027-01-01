@@ -1,4 +1,4 @@
-import type { AgentName, Choices, Client, Entry, ProjectView, Settings, Thread } from "@harness/contracts";
+import type { Client, Message, Overview, Session } from "@harness/contracts";
 import { createORPCClient, ORPCError } from "@orpc/client";
 import { RPCLink } from "@orpc/client/fetch";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,14 +11,14 @@ const retryDelay = 1000;
 // The server sends something at least every 10 seconds.
 const silenceLimit = 25_000;
 
-// Keeps the thread list and the open thread current from one server stream.
-export function useLiveUpdates(threadId: number | null) {
+// Keeps the session list and the open session current from one server stream.
+export function useLiveUpdates(sessionId: number | null) {
   const queries = useQueryClient();
   const [offline, setOffline] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    const entriesKey = ["entries", threadId];
+    const messagesKey = ["messages", sessionId];
     async function follow() {
       const attempt = new AbortController();
       const giveUp = () => attempt.abort();
@@ -35,15 +35,13 @@ export function useLiveUpdates(threadId: number | null) {
       }
     }
     async function receive(attempt: AbortSignal, onEvent: () => void) {
-      const after = queries.getQueryData<Entry[]>(entriesKey)?.at(-1)?.id ?? 0;
-      for await (const { threads, entries } of await client.watch({ threadId, after }, { signal: attempt })) {
+      const after = queries.getQueryData<Message[]>(messagesKey)?.at(-1)?.id ?? 0;
+      for await (const { overview, messages } of await client.watch({ sessionId, after }, { signal: attempt })) {
         if (signal.aborted) return;
         onEvent();
         setOffline(false);
-        if (threads) queries.setQueryData<Thread[]>(["threads"], threads);
-        queries.setQueryData<Entry[]>(entriesKey, (known = []) =>
-          entries.length ? [...known, ...entries] : known,
-        );
+        if (overview) queries.setQueryData<Overview>(["overview"], overview);
+        queries.setQueryData<Message[]>(messagesKey, (known = []) => (messages.length ? [...known, ...messages] : known));
       }
     }
     async function run() {
@@ -56,57 +54,14 @@ export function useLiveUpdates(threadId: number | null) {
     }
     void run();
     return () => controller.abort();
-  }, [queries, threadId]);
+  }, [queries, sessionId]);
   return { offline };
 }
 
-// Keeps a project's git state, sessions and messages current while it is shown.
-export function useProjectView(projectId: number) {
-  const [view, setView] = useState<ProjectView | null>(null);
-  const [offline, setOffline] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    async function follow() {
-      const attempt = new AbortController();
-      const giveUp = () => attempt.abort();
-      signal.addEventListener("abort", giveUp, { once: true });
-      let silence = setTimeout(giveUp, silenceLimit);
-      try {
-        for await (const next of await client.watchProject({ projectId }, { signal: attempt.signal })) {
-          if (signal.aborted) return;
-          clearTimeout(silence);
-          silence = setTimeout(giveUp, silenceLimit);
-          setOffline(false);
-          if (next) setView(next);
-        }
-      } finally {
-        clearTimeout(silence);
-        signal.removeEventListener("abort", giveUp);
-      }
-    }
-    async function run() {
-      while (!signal.aborted) {
-        await follow().catch(() => {});
-        if (signal.aborted) return;
-        setOffline(true);
-        await new Promise((resolve) => setTimeout(resolve, retryDelay));
-      }
-    }
-    void run();
-    return () => controller.abort();
-  }, [projectId]);
-  return { view, offline };
-}
+export const useOverview = () => useQuery<Overview>({ queryKey: ["overview"], queryFn: skipToken });
 
-export const useThreads = () => useQuery<Thread[]>({ queryKey: ["threads"], queryFn: skipToken });
-
-export const useEntries = (threadId: number) =>
-  useQuery<Entry[]>({ queryKey: ["entries", threadId], queryFn: skipToken });
-
-export function useHarnesses() {
-  return useQuery({ queryKey: ["harnesses"], queryFn: () => client.harnesses(), staleTime: 60_000 });
-}
+export const useMessages = (sessionId: number) =>
+  useQuery<Message[]>({ queryKey: ["messages", sessionId], queryFn: skipToken });
 
 export function useFolder(path: string) {
   return useQuery({
@@ -147,83 +102,68 @@ export function useConnectionToast(offline: boolean) {
   }, [offline]);
 }
 
-export const useAgentOptions = (agent: AgentName) =>
-  useQuery({
-    queryKey: ["options", agent],
-    queryFn: () => client.options({ agent }),
-    staleTime: 10 * 60_000,
-    retry: false,
-  });
-
-export type Setup = { lead: AgentName | null; choices: Choices };
-
-export function useConfigure(threadId: number) {
-  return useMutation({
-    mutationFn: (changes: { lead?: AgentName; choices?: Choices; settings?: Partial<Settings> }) =>
-      client.configure({ threadId, ...changes }),
-    onError: (error) => toast.error(errorMessage(error, "Couldn’t save that.")),
-  });
-}
-
 export function errorMessage(error: Error, fallback: string) {
   if (!(error instanceof ORPCError) || error.status >= 500) return fallback;
   const issue = (error.data as { issues?: { message: string }[] } | undefined)?.issues?.[0];
   return issue?.message ?? error.message;
 }
 
-export function useSend(threadId: number | null, folder: string | null, setup: Setup) {
+function reportFailure(error: Error, fallback: string) {
+  const unclear = !(error instanceof ORPCError) || error.status >= 500;
+  toast.error(errorMessage(error, fallback), {
+    description: unclear ? "Check that the server is running and try again." : undefined,
+  });
+}
+
+// A session to write to, or the folder to start one in. Without a folder, it gets a new one.
+export type Target = { sessionId: number } | { folder: string | null };
+
+export function useSend(target: Target) {
   const queries = useQueryClient();
   return useMutation({
     mutationFn: async (text: string) => {
-      if (threadId !== null) {
-        await client.send({ threadId, text });
-        return;
-      }
-      const thread = await client.create({ text, folder, ...setup });
-      queries.setQueryData<Thread[]>(["threads"], (threads = []) => [
-        thread,
-        ...threads.filter(({ id }) => id !== thread.id),
-      ]);
-      openThread(thread.id);
+      if ("sessionId" in target) return void (await client.reply({ ...target, text }));
+      const { id } = await client.start({ ...target, text });
+      queries.setQueryData<Overview>(["overview"], await client.overview());
+      location.hash = pathTo(id);
     },
-    onError: (error) =>
-      toast.error(errorMessage(error, "Couldn’t send your message"), {
-        description: error instanceof ORPCError && error.status < 500 ? undefined : "Check that the server is running and try again.",
-      }),
+    onError: (error) => reportFailure(error, "Couldn’t send your message"),
   });
 }
 
-export function useProjectUsage(projectId: number, enabled: boolean) {
-  return useQuery({
-    queryKey: ["projectUsage", projectId],
-    queryFn: () => client.projectUsage({ projectId }),
-    enabled,
-    refetchInterval: enabled ? 15_000 : false,
-  });
-}
-
-export function useStop(threadId: number) {
+export function useStop(sessionId: number) {
   return useMutation({
-    mutationFn: () => client.stop({ threadId }),
+    mutationFn: () => client.stop({ sessionId }),
     onSuccess: () => toast("Stopped the agents"),
-    onError: (error) => toast.error(errorMessage(error, "Couldn’t stop the agents.")),
+    onError: (error) => reportFailure(error, "Couldn’t stop the agents"),
   });
 }
 
-export const isRunning = (thread: Thread) =>
-  thread.agents.some(({ state }) => state !== "idle" && state !== "error");
-
-export function openThread(id: number | null) {
-  location.hash = id === null ? "" : `/${id}`;
+export function useUsage(projectId: number) {
+  return useQuery({
+    queryKey: ["usage", projectId],
+    queryFn: () => client.usage({ projectId }),
+    refetchInterval: 15_000,
+  });
 }
+
+export const isActive = ({ status }: Session) => status === "working" || status === "waiting";
+
+// Sessions that agents opened from this one, and from those in turn.
+export function openedFrom(id: number, sessions: Session[]): Session[] {
+  return sessions
+    .filter((session) => session.openedFrom === id)
+    .flatMap((session) => [session, ...openedFrom(session.id, sessions)]);
+}
+
+export const pathTo = (sessionId: number) => `#/${sessionId}`;
 
 function subscribe(listener: () => void) {
   window.addEventListener("hashchange", listener);
   return () => window.removeEventListener("hashchange", listener);
 }
 
-export function useThreadId() {
+export function useSelectedSession() {
   const hash = useSyncExternalStore(subscribe, () => location.hash);
-  const id = Number(hash.slice(2));
-  return Number.isSafeInteger(id) && id > 0 ? id : null;
+  return Number(hash.match(/^#\/(\d{1,15})$/)?.[1]) || null;
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { openAcp, readOptions, type Adapter } from "../src/acp.ts";
+import { openAcp, type Adapter } from "../src/acp.ts";
 import { defineTool, type AgentEvent } from "../src/index.ts";
 
 const adapter = (script = ""): Adapter => ({
@@ -10,7 +10,6 @@ const adapter = (script = ""): Adapter => ({
   script: fileURLToPath(new URL("scripted-agent.ts", import.meta.url)),
   env: { SCRIPT: script },
   mode: "careful",
-  hiddenEfforts: ["endless"],
 });
 
 async function open(t: TestContext, script = "") {
@@ -42,7 +41,7 @@ async function open(t: TestContext, script = "") {
         const { value, done } = await events.next();
         if (done) return seen;
         seen.push(value);
-        if (value.type !== "step" && value.type !== "usage") return seen;
+        if (value.type === "turn.ended" || value.type === "error") return seen;
       }
     },
   };
@@ -59,6 +58,11 @@ test("a turn reports steps, runs board tools and returns the last message", asyn
   const last = events.at(-1)!;
   assert(last.type === "turn.ended" && last.outcome === "completed");
   assert.match(last.text, /echo hi[\s\S]*append[\s\S]*Work together\.[\s\S]*careful/);
+});
+
+test("a turn reports how full the context is", async (t) => {
+  const { turn } = await open(t);
+  assert.deepEqual((await turn("fill"))[0], { type: "context", used: 150, size: 200 });
 });
 
 test("a turn reports its token usage, by model when the agent gives a breakdown", async (t) => {
@@ -115,29 +119,13 @@ test("an agent that can't use the board is refused", async (t) => {
   await assert.rejects(open(t, "no-board"), /can't use the message board/);
 });
 
-test("options list the current choice without internal effort levels", async () => {
-  const options = await readOptions(adapter(), { cwd: process.cwd(), signal: AbortSignal.timeout(10_000) });
-  assert.deepEqual([options.model, options.effort, options.models.length], ["small", "low", 3]);
-  assert.deepEqual(options.efforts, [
-    { value: "low", name: "LOW" },
-    { value: "high", name: "HIGH" },
-  ]);
-});
-
-test("a default entry points to the model it stands for", async () => {
-  const launch = { cwd: process.cwd(), signal: AbortSignal.timeout(10_000) };
-  const { model, models } = await readOptions(adapter("default"), launch);
-  assert.deepEqual([model, models.map(({ value }) => value)], ["big", ["small", "big", "paid"]]);
-});
-
-test("a chosen model and effort apply, and unusable ones are explained", async (t) => {
+test("a message can join a running turn, and isn't taken when none is running", async (t) => {
   const { session, turn } = await open(t);
-  await session.choose({ model: "big", effort: "high" });
-  await session.choose({ model: "big", effort: "unknown" });
-  assert.deepEqual(await turn("choice"), [{ type: "turn.ended", outcome: "completed", text: "big high" }]);
-  await assert.rejects(session.choose({ model: "gone", effort: null }), /no longer offers gone/);
-  await assert.rejects(
-    session.choose({ model: "paid", effort: null }),
-    /^Error: Scripted can't use PAID\. Usage credits are required for this model\. Choose another model\.$/,
-  );
+  assert.equal(await session.steer!("too early"), false);
+  const running = turn("listen");
+  while (!(await session.steer!("look here"))) await new Promise((resolve) => setTimeout(resolve, 10));
+  const last = (await running).at(-1)!;
+  assert(last.type === "turn.ended");
+  assert.match(last.text, /^look here .*promptRequired/);
+  assert.equal((await open(t, "no-steering")).session.steer, undefined);
 });

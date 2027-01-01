@@ -6,32 +6,30 @@ const client: Client = createORPCClient(new RPCLink({ url: "http://127.0.0.1:431
 const [command, ...args] = process.argv.slice(2);
 
 async function run() {
-  const threadId = Number(args[0]);
+  const id = Number(args[0]);
+  const text = args.slice(1).join(" ");
   switch (command) {
+    case "list":
+      return client.overview();
     case "new":
-      return client.create({ text: args.join(" "), folder: process.env.HARNESS_FOLDER ?? null });
-    case "threads":
-      return client.threads();
-    case "send":
-      return client.send({ threadId, text: args.slice(1).join(" ") });
+      return client.start({ text: args.join(" "), folder: process.env.HARNESS_FOLDER ?? null });
+    case "reply":
+      return client.reply({ sessionId: id, text });
     case "show":
-      return client.entries({ threadId, after: Number(args[1] ?? 0) });
+      return client.messages({ sessionId: id, after: Number(args[1] ?? 0) });
     case "stop":
-      return client.stop({ threadId });
-    case "handoff":
-      return client.handoff({ threadId });
+      return client.stop({ sessionId: id });
     case "usage":
-      return client.usage({ threadId });
+      return client.usage({ projectId: id });
     default:
       throw new Error(
-        "Use new <task>, threads, show <id> [after], send <id> <message>, stop <id>, handoff <id> or usage <id>.",
+        "Use new <request>, list, reply <session id> <message>, show <session id> [after], stop <session id> or usage <project id>.",
       );
   }
 }
 
 try {
-  const result = await run();
-  console.log(typeof result === "string" ? result : JSON.stringify(result ?? null, null, 2));
+  console.log(JSON.stringify((await run()) ?? null, null, 2));
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
